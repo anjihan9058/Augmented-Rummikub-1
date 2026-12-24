@@ -11,7 +11,7 @@ local function now()
 	return workspace:GetServerTimeNow()
 end
 local match
-local session, botAt = 0, 0
+local session = 0
 local seats, joined, limits = {}, {}, {}
 local function count()
 	local n = 0
@@ -44,23 +44,21 @@ local function fill()
 	end
 end
 local function start()
+	if count() < 2 then
+		return
+	end
 	session += 1
 	match = Engine.new(function(n)
 		return rng:NextInteger(1, n)
-	end, now())
-	botAt = now() + 1
+	end, now(), count())
 end
 local function send(player, err)
 	local seat = seatFor(player)
 	local s = if match then match:view(seat) else { phase = "lobby", seat = seat, players = {} }
 	s.session, s.error, s.count = session, err, count()
-	for i = 1, C.seats do
-		local member = seats[i]
+	for i = 1, if match then #match.players else C.seats do
 		local p = s.players[i] or {}
-		p.name = if member
-			then member.DisplayName
-			elseif match then ({ "미르", "단비", "루카", "모카" })[i] .. " · BOT"
-			else "참가 대기"
+		p.name = if seats[i] then seats[i].DisplayName else "참가 대기"
 		s.players[i] = p
 	end
 	remote:FireClient(player, s)
@@ -74,6 +72,7 @@ local function broadcast()
 end
 local function reset()
 	match = nil
+	session += 1
 	seats = {}
 	fill()
 	if count() == C.seats then
@@ -84,14 +83,23 @@ end
 Players.PlayerRemoving:Connect(function(player)
 	joined[player], limits[player] = nil, nil
 	local seat = seatFor(player)
-	if seat ~= 0 then
-		seats[seat] = nil
+	if seat == 0 then
+		return
 	end
-	if not match or count() == 0 then
+	table.remove(seats, seat)
+	session += 1
+	if not match then
+		fill()
+		if count() == C.seats then
+			start()
+		end
+	elseif count() < 2 or match.phase == "over" then
 		reset()
+		return
 	else
-		broadcast()
+		match:leave(seat, now())
 	end
+	broadcast()
 end)
 
 remote.OnServerEvent:Connect(function(player, action)
@@ -116,6 +124,7 @@ remote.OnServerEvent:Connect(function(player, action)
 		joined[player] = true
 		if not match then
 			fill()
+			session += 1
 			if count() == C.seats then
 				start()
 			end
@@ -128,7 +137,7 @@ remote.OnServerEvent:Connect(function(player, action)
 		return
 	end
 	if not match then
-		if action.op == "practice" and seat == 1 then
+		if action.op == "start" and seat == 1 and count() >= 2 and action.size == count() then
 			start()
 			broadcast()
 		end
@@ -157,28 +166,6 @@ while true do
 			reset()
 		end
 	elseif match:tick(t) then
-		botAt = t + 1
 		broadcast()
-	elseif t >= botAt then
-		if match.active > 0 then
-			local slot = match.active
-			if not seats[slot] then
-				match:bot(slot, t)
-				broadcast()
-			end
-			botAt = t + 1.25
-		else
-			local changed = false
-			for i, p in ipairs(match.players) do
-				if not seats[i] and not p.ready and match.active == 0 then
-					match:bot(i, t)
-					changed = true
-				end
-			end
-			if changed then
-				broadcast()
-			end
-			botAt = t + 0.8
-		end
 	end
 end

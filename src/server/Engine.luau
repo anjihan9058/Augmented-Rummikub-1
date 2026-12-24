@@ -107,7 +107,9 @@ return function(C, Rules)
 		end
 		p.offer = offer
 	end
-	function Engine.new(random, now)
+	function Engine.new(random, now, size)
+		size = size or C.seats
+		assert(int(size, C.seats) and size >= 2, "Expected 2-4 seats")
 		local self = setmetatable({
 			players = {},
 			board = {},
@@ -122,7 +124,7 @@ return function(C, Rules)
 			results = {},
 			winner = 0,
 		}, Engine)
-		for i = 1, C.seats do
+		for i = 1, size do
 			local p = {
 				seat = i,
 				score = 0,
@@ -310,7 +312,7 @@ return function(C, Rules)
 	end
 	function Engine:deal(now)
 		self.round += 1
-		self.turn, self.dry, self.first, self.consecutive = 0, 0, (self.round - 1) % 4 + 1, 0
+		self.turn, self.dry, self.first, self.consecutive = 0, 0, (self.round - 1) % #self.players + 1, 0
 		self.board, self.pile, self.tiles, self.results = {}, {}, {}, {}
 		self.history = {}
 		-- Randomise physical IDs independently of values before dealing.
@@ -375,7 +377,7 @@ return function(C, Rules)
 		local a, b = p.owned, p.combo
 		local q
 		if card.kind == "target" or card.kind == "curse" then
-			if not int(action.target, 4) or action.target == p.seat then
+			if not int(action.target, #self.players) or action.target == p.seat then
 				return "상대 한 명을 선택해 주세요."
 			end
 			q = self.players[action.target]
@@ -431,7 +433,9 @@ return function(C, Rules)
 		elseif id == "alchemy" then
 			self.tiles[action.tile] = { n = action.number, c = action.color }
 		elseif id == "wheel" then
-			local seat = if b.dealers then (p.seat - 1 + self.rand(3)) % 4 + 1 else self.rand(4)
+			local seat = if b.dealers
+				then (p.seat - 1 + self.rand(#self.players - 1)) % #self.players + 1
+				else self.rand(#self.players)
 			self:attack(p, self.players[seat], 4)
 		elseif id == "dice" or id == "double" then
 			local roll = self.rand(6)
@@ -537,7 +541,10 @@ return function(C, Rules)
 				local n = self.tiles[id].n
 				sum += if n == 0 then 30 else n
 			end
-			table.insert(order, { seat = p.seat, left = #p.hand, sum = sum, priority = (p.seat - self.first) % 4 })
+			table.insert(
+				order,
+				{ seat = p.seat, left = #p.hand, sum = sum, priority = (p.seat - self.first) % #self.players }
+			)
 		end
 		table.sort(order, function(a, b)
 			if a.left ~= b.left then
@@ -645,10 +652,12 @@ return function(C, Rules)
 					table.insert(targets, other)
 				end
 			end
-			self:attack(source, targets[self.rand(#targets)], 1)
+			if #targets > 0 then
+				self:attack(source, targets[self.rand(#targets)], 1)
+			end
 			p.virus = nil
 		end
-		if self.dry >= 4 or self.turn >= C.turnCap then
+		if self.dry >= #self.players or self.turn >= C.turnCap then
 			self:settle(now)
 			return
 		end
@@ -660,13 +669,13 @@ return function(C, Rules)
 			self:log(p.seat .. "번 · 추가 턴")
 			self:startTurn(p.seat, now)
 		else
-			self:startTurn(p.seat % 4 + 1, now)
+			self:startTurn(p.seat % #self.players + 1, now)
 		end
 	end
 
 	-- The server supplies seat, time and match identity. Invalid requests never refresh a clock.
 	function Engine:command(seat, action, now)
-		if not int(seat, 4) or type(action) ~= "table" then
+		if not int(seat, #self.players) or type(action) ~= "table" then
 			return "잘못된 요청이에요."
 		end
 		local p = self.players[seat]
@@ -720,6 +729,54 @@ return function(C, Rules)
 			return "내 차례에만 가능해요."
 		end
 		return nil
+	end
+	-- A departure invalidates the old seat mapping. The server advances the session too.
+	function Engine:leave(seat, now)
+		assert(#self.players > 2 and self.phase ~= "over")
+		local function nextIndex(i)
+			if not i or i == 0 then
+				return i
+			end
+			if i == seat then
+				return if i > #self.players then 1 else i
+			end
+			return if i > seat then i - 1 else i
+		end
+		local wasActive = self.active == seat
+		table.remove(self.players, seat)
+		for i, p in ipairs(self.players) do
+			p.seat = i
+			p.virus = if p.virus == seat then nil else nextIndex(p.virus)
+		end
+		self.history = {}
+		self:log("플레이어 퇴장 · " .. #self.players .. "인전으로 계속")
+		self.first = nextIndex(self.first)
+		self.revision += 1
+		if self.phase == "turn" then
+			self.dry = 0
+			if wasActive then
+				local nextSeat = nextIndex(self.active)
+				self.active = 0
+				self:startTurn(nextSeat, now)
+			else
+				self.active = nextIndex(self.active)
+			end
+		else
+			for i = #self.results, 1, -1 do
+				local r = self.results[i]
+				if r.seat == seat then
+					table.remove(self.results, i)
+				else
+					r.seat = nextIndex(r.seat)
+				end
+			end
+			for _, p in ipairs(self.players) do
+				if not p.ready then
+					return
+				end
+			end
+			self:deal(now)
+		end
 	end
 	function Engine:tick(now)
 		if now < self.deadline or self.phase == "over" then

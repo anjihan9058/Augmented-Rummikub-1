@@ -29,7 +29,7 @@ local function invariant(m)
 end
 for seed = 1, n do
 	math.randomseed(seed)
-	local m = Engine.new(math.random, 0)
+	local m = Engine.new(math.random, 0, tonumber(args[5]))
 	local steps, total = 0, 0
 	while m.phase ~= "over" do
 		steps += 1

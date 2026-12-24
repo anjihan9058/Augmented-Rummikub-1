@@ -262,7 +262,7 @@ local function floatTag(v, x, y, e)
 	end)
 end
 local function scores()
-	local columns = if port then 2 else 4
+	local columns = if port then 2 else #s.players
 	local sw = (W - 2 * P - (columns - 1) * 12) / columns
 	local h = if compact then 77 else 91
 	for i, p in ipairs(s.players) do
@@ -321,7 +321,7 @@ local function scores()
 			floatTag(face, sw - 87, 3, effects[i])
 		end
 	end
-	return 79 + math.ceil(4 / columns) * (h + 10) + 3
+	return 79 + math.ceil(#s.players / columns) * (h + 10) + 3
 end
 local function poster(v, w, h)
 	local scaleArt = math.min(w / 650, h / 540)
@@ -393,7 +393,7 @@ local function poster(v, w, h)
 		489,
 		634,
 		43,
-		"4인 대전      /      12장 시작      /      18초 턴      /      9점 승리",
+		"2~4인 대전      /      12장 시작      /      18초 턴      /      9점 승리",
 		19,
 		c.sub,
 		"center"
@@ -414,7 +414,18 @@ local function lobby()
 	glide(v, 1)
 	text(v, 28, 19, w - 168, 48, "대기실", 31, c.white)
 	K.pill(v, w - 134, 28, 106, 32, s.count .. " / 4명", c.accent, 16)
-	text(v, 28, 67, w - 52, 25, "네 명이 모이면 자동으로 시작해요.", 17, c.sub, nil, "regular")
+	text(
+		v,
+		28,
+		67,
+		w - 52,
+		25,
+		"2명부터 방장이 시작해요. 4명이면 자동 시작!",
+		17,
+		c.sub,
+		nil,
+		"regular"
+	)
 	local step = (h - 235) / 4
 	for i, p in ipairs(s.players) do
 		local yes = i <= s.count
@@ -435,7 +446,16 @@ local function lobby()
 			if yes then c.white else c.dim
 		)
 		if yes then
-			K.pill(row, w - 135, (step - 37) / 2, 69, 28, if i == s.seat then "나" else "참가", K.seats[i], 15)
+			K.pill(
+				row,
+				w - 135,
+				(step - 37) / 2,
+				69,
+				28,
+				if i == 1 then "방장" elseif i == s.seat then "나" else "참가",
+				K.seats[i],
+				15
+			)
 		else
 			text(row, w - 122, 0, 54, step - 9, "0" .. i, 17, c.edge, "right", "display")
 		end
@@ -446,11 +466,14 @@ local function lobby()
 		h - 116,
 		w - 50,
 		63,
-		if s.seat == 1 then "봇과 바로 시작   →" else "방장의 시작을 기다리는 중",
+		if s.count < 2
+			then "친구를 기다리는 중"
+			elseif s.seat == 1 then s.count .. "인 경기 시작   →"
+			else "방장의 시작을 기다리는 중",
 		"primary",
-		if s.seat == 1
+		if s.seat == 1 and s.count >= 2
 			then function()
-				send("practice")
+				send("start", { size = s.count })
 			end
 			else nil,
 		21
@@ -461,7 +484,7 @@ local function lobby()
 		h - 45,
 		w - 30,
 		30,
-		"연습 경기에서는 봇이 빈자리를 채워요.",
+		"함께할 친구가 모두 들어오면 시작하세요.",
 		15,
 		c.dim,
 		"center",
@@ -906,7 +929,8 @@ local function cardView(v, w, h, o, first)
 end
 local function resultRows(y, h)
 	local w = W - 2 * P
-	local sw = (w - 12 * (if port then 1 else 3)) / (if port then 2 else 4)
+	local columns = if port then 2 else #s.results
+	local sw = (w - 12 * (columns - 1)) / columns
 	for i, r in ipairs(s.results) do
 		local col = if port then (i - 1) % 2 else i - 1
 		local row = if port then math.floor((i - 1) / 2) else 0
@@ -940,7 +964,7 @@ local function resultRows(y, h)
 		)
 		glide(v, i)
 	end
-	return y + (h + 10) * (if port then 2 else 1)
+	return y + (h + 10) * math.ceil(#s.results / columns)
 end
 local function finishView()
 	local p = s.players[s.winner]
@@ -1012,7 +1036,7 @@ local function market()
 			"center"
 		)
 		for i, p in ipairs(s.players) do
-			local tx = W / 2 + (i - 2.5) * (if port then 139 else 206)
+			local tx = W / 2 + (i - (#s.players + 1) / 2) * (if port then 139 else 206)
 			local a = K.hit(page, tx - 67, start + 153, 134, 179, function()
 				openBuild(i)
 			end)
@@ -1363,7 +1387,7 @@ local function castView(v, w, h)
 	text(v, 118, 74, w - 143, 36, card.name, 23, accent)
 	text(v, 118, 109, w - 143, 55, card.desc, 17, c.sub, nil, "regular", true)
 	if needsTarget then
-		local tw = (w - 64) / 3
+		local tw = (w - 44 - 10 * (#s.players - 2)) / (#s.players - 1)
 		local j = 0
 		for i, p in ipairs(s.players) do
 			if s.seat == i then

@@ -1,50 +1,54 @@
 local C = require("../src/shared/Catalog")
 local P = print
-P("# RUMMY CHAOS 증강체와 콜라보\n")
-P(
-	"첫 40종은 개별 능력이다. 나머지 110종은 22개 조건마다 골드, 방어, 공격, 조커 교체, 손패 제거를 하나씩 붙인 시험용 카드다. 숫자와 확률은 플레이테스트에 따라 조정한다.\n"
-)
-P("## 콜라보 40종\n")
-P(
-	"조건을 모두 갖추면 자동으로 적용된다. 하위 콜라보도 유지된다. 핵전쟁은 융단 폭격의 주변 피해량을 주 대상과 동일하게 바꾼다.\n"
-)
-P("| 번호 | 단계 | 이름 | 필요 증강체 | 효과 |")
-P("| --- | --- | --- | --- | --- |")
-for i, item in ipairs(C.combos) do
-	local args = {}
-	for _, k in ipairs(item.needs) do
-		table.insert(args, C.byId[k].name)
+
+P("# RUMMY CHAOS v3.0 증강체와 콜라보\n")
+P("> 본 문서는 `scripts/catalog.luau`로 `src/shared/AugmentRegistry.luau` 및 `src/shared/CollabRegistry.luau`에서 자동 생성된다.\n")
+P(string.format("- 증강체: **%d종** (`A001`–`A100`)\n- 콜라보: **%d종** (`C001`–`C040`)\n- 승점: 오직 판 1위(+1점)로만 획득, 선착순 %d승 (테스트 모드 %d승)\n- 이자·연승·승점 조작·타일 삭제 승리 능력 없음\n", #C.items, #C.combos, C.target, C.testTarget))
+
+P("\n## 증강체 100종\n")
+for _, cat in ipairs(C.categoryOrder) do
+	P(string.format("\n### %s\n", C.categories[cat]))
+	P("| ID | 등급 | 이름 | 발동 | 유형 | 제한 | 효과 |")
+	P("| --- | --- | --- | --- | --- | --- | --- |")
+	for _, item in ipairs(C.items) do
+		if item.category == cat then
+			local lim = if item.limit.scope == "none"
+				then "상시"
+				else (({ turn = "턴", base_turn = "기본턴", round = "판", cycle = "라운드", match = "매치" })[item.limit.scope] or item.limit.scope) .. " " .. tostring(item.limit.max or 1) .. "회"
+			P(string.format(
+				"| %s | %s | %s | %s | %s | %s | %s |",
+				item.id,
+				C.tierCodes[item.tier],
+				item.name,
+				item.condition,
+				if item.kind == "passive" then "자동" else "수동",
+				lim,
+				item.desc
+			))
+		end
 	end
-	P(
-		string.format(
-			"| %d | %s | %s | %s | %s |",
-			i,
-			({ "일반", "특수", "초월" })[item.tier],
-			item.name,
-			table.concat(args, " + "),
-			item.desc
-		)
-	)
 end
-for i, item in ipairs(C.items) do
-	if i == 1 or i == 41 then
-		P(
-			if i == 1
-				then "\n## 개별 증강체 40종\n"
-				else "\n## 조건과 보상을 조합한 시험용 증강체 110종\n"
-		)
-		P("| 번호 | 이름 | 등급 | 가격 | 발동 | 효과 |")
-		P("| --- | --- | --- | --- | --- | --- |")
+
+P("\n## 콜라보 40종\n")
+for tier = 1, 3 do
+	P(string.format("\n### %s 콜라보\n", C.comboTierNames[tier]))
+	P("| ID | 이름 | 필요 증강체 | 대체 대상 | 효과 |")
+	P("| --- | --- | --- | --- | --- |")
+	for _, combo in ipairs(C.combos) do
+		if combo.tier == tier then
+			local reqNames = {}
+			for _, rid in ipairs(combo.requiredIds) do
+				table.insert(reqNames, rid .. " " .. C.byId[rid].name)
+			end
+			local ov = if #combo.overrideIds > 0 then table.concat(combo.overrideIds, ", ") else "-"
+			P(string.format(
+				"| %s | %s | %s | %s | %s |",
+				combo.id,
+				combo.name,
+				table.concat(reqNames, " + "),
+				ov,
+				combo.desc
+			))
+		end
 	end
-	P(
-		string.format(
-			"| %d | %s | %s | %dG | %s | %s |",
-			i,
-			item.name,
-			C.tiers[item.tier],
-			C.prices[item.tier],
-			if item.kind == "passive" then "자동" else "버튼",
-			item.desc
-		)
-	)
 end

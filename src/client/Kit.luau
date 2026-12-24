@@ -27,7 +27,7 @@ local c = {
 K.c = c
 K.grades = { hex("D8D9FF"), c.gold, c.purple, hex("FF9291") }
 K.seats = { c.accent, hex("FF8B9D"), hex("BC99FF"), hex("96C9FF") }
-K.inks = { hex("DA3154"), hex("2461CE"), hex("06866D"), hex("C56A08"), hex("8733C8") }
+K.inks = { hex("DA3154"), hex("2461CE"), hex("232030"), hex("D66E0A"), hex("8733C8") }
 local function make(class, p, x, y, w, h, color, r)
 	local v = Instance.new(class)
 	v.BorderSizePixel = 0
@@ -310,13 +310,14 @@ function K.avatar(p, x, y, size, seat, empty)
 	return v
 end
 
-function K.tile(p, x, y, w, h, t, fn, chosen, fresh, blocked)
+function K.tile(p, x, y, w, h, t, fn, chosen, fresh, blocked, subLabel)
+	local isJ = t.joker == true or t.n == 0
 	local faceColor = if blocked
 		then hex("E2C6CC")
-		elseif t.n == 0 then hex("EEE4FF")
+		elseif isJ then hex("EEE4FF")
 		elseif chosen then hex("FFF0BC")
 		else hex("FFFBEE")
-	local suit = if t.n == 0 then 5 else t.c
+	local suit = if isJ then 5 else t.c
 	local tint = K.inks[suit]
 	local depth = math.max(3, math.floor(w / 12))
 	local v = K.hit(p, x, y, w, h, fn, 8)
@@ -330,7 +331,7 @@ function K.tile(p, x, y, w, h, t, fn, chosen, fresh, blocked)
 		depth - 1,
 		w,
 		h - depth,
-		if chosen or fresh then c.bronze elseif t.n == 0 then hex("AF98CE") else hex("C2AA92"),
+		if chosen or fresh then c.bronze elseif isJ then hex("AF98CE") else hex("C2AA92"),
 		r
 	)
 	local face = box(movable, 0, 0, w, h - depth, faceColor, r)
@@ -345,8 +346,12 @@ function K.tile(p, x, y, w, h, t, fn, chosen, fresh, blocked)
 		K.pip(face, w - 23, h - depth - 23, 11, suit, tint)
 	end
 	local font = math.floor(math.min(w * 0.63, h * 0.52))
-	text(face, 0, h * 0.08, w, h * 0.58, if t.n == 0 then "J" else t.n, font, tint, "center", "display")
-	K.pip(face, w * 0.5, h * 0.755, math.max(6, w * 0.16), suit, tint)
+	text(face, 0, h * 0.08, w, h * 0.58, if isJ then "J" else t.n, font, tint, "center", "display")
+	if subLabel and subLabel ~= "" then
+		text(face, 1, h * 0.66, w - 2, h * 0.25, subLabel, math.max(9, math.floor(w * 0.21)), tint, "center", "display")
+	else
+		K.pip(face, w * 0.5, h * 0.755, math.max(6, w * 0.16), suit, tint)
+	end
 	if blocked then
 		local slash = box(face, w * 0.1, h * 0.44, w * 0.8, 3, hex("A31433"), 2)
 		slash.Rotation = -36
@@ -361,22 +366,29 @@ function K.tile(p, x, y, w, h, t, fn, chosen, fresh, blocked)
 	return v
 end
 
-local kinds = {}
-for name, ids in pairs({
-	bomb = "bomb echo chain end curse virus nuke",
-	shield = "shield mirror revenge clean prism",
-	clock = "time extra reset",
-	dice = "dice double wheel jackpot luck insurance",
-	coin = "interest ticket market vault free income cash",
-	crown = "king silver throne deal",
-}) do
-	for _, id in ipairs(string.split(ids, " ")) do
-		kinds[id] = name
-	end
+local catKinds = {
+	attack = "bomb",
+	defense = "shield",
+	time = "clock",
+	luck = "dice",
+	economy = "coin",
+	comeback = "coin",
+	combo = "crown",
+	joker = "joker",
+	alchemy = "joker",
+	rulebreak = "joker",
+}
+function K.toast(p, x, y, w, h, caption, tint)
+	local a = box(p, x, y, w, h, tint:Lerp(c.deep, 0.72), 10)
+	a.Active = false
+	a.BackgroundTransparency = 0.08
+	K.stroke(a, tint, 1.5, 0.15)
+	local lbl = text(a, 10, 0, w - 20, h, caption, 15, c.white, "center", "bold")
+	lbl.Active = false
+	return a
 end
-local eventKinds = { gold = "coin", strike = "bomb", ward = "shield", wild = "joker", shed = "crown" }
 function K.emblem(p, x, y, d, card, accent)
-	local kind = if card then kinds[card.id] or eventKinds[card.reward] or "joker" else "crown"
+	local kind = if card then catKinds[card.category] or "joker" else "crown"
 	local v = box(p, x, y, d, d, nil)
 	local dark = accent:Lerp(c.bg, 0.80)
 	local function part(a, b, w, h, r, color, rot)

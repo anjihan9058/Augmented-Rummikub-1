@@ -100,6 +100,15 @@ local function advanceTurn(m, now)
 		beginTurn(m, m.active, true, now)
 		return
 	end
+	-- Promote earned conversion rights right away so the player can use them off-turn too.
+	if p.nextTurnFreeConvert > 0 then
+		p.pendingFreeConvert += p.nextTurnFreeConvert
+		p.nextTurnFreeConvert = 0
+	end
+	if p.nextTurnHalfConvert > 0 then
+		p.pendingHalfConvert += p.nextTurnHalfConvert
+		p.nextTurnHalfConvert = 0
+	end
 	-- Advance base-turn cycle counter.
 	m.baseTurnsInCycle += 1
 	if m.baseTurnsInCycle >= #m.players then
@@ -287,6 +296,17 @@ function TurnTransaction.command(m, seat, action, now)
 		settleRound(m, nil, "판 시간 종료", now)
 		return "판 시간이 종료됐어요."
 	end
+	if op == "use" then
+		if seat == m.active and (p.pendingDrawPick or p.retryActive) then
+			return "지금은 능력을 쓸 수 없어요."
+		end
+		return EffectQueue.executeManualAbility(m, seat, action, now)
+	elseif op == "convert" then
+		if seat == m.active and (p.pendingDrawPick or p.retryActive) then
+			return "지금은 변환권을 쓸 수 없어요."
+		end
+		return EffectQueue.executeConvert(m, seat, action)
+	end
 	if action.turnId ~= nil and action.turnId ~= m.turnId then
 		return "턴이 이미 변경됐어요."
 	end
@@ -314,13 +334,7 @@ function TurnTransaction.command(m, seat, action, now)
 		return "먼저 뽑은 2장 중 1장을 선택하세요."
 	end
 
-	if op == "use" then
-		if p.retryActive then return "재시도 중에는 능력을 쓸 수 없어요." end
-		return EffectQueue.executeManualAbility(m, seat, action, now)
-	elseif op == "convert" then
-		if p.retryActive then return "재시도 중에는 변환권을 쓸 수 없어요." end
-		return EffectQueue.executeConvert(m, seat, action)
-	elseif op == "endRetry" then
+	if op == "endRetry" then
 		if not p.retryActive then return "재시도 상태가 아니에요." end
 		p.retryActive = false
 		finishZeroPlaceTurn(m, seat, true, now)
@@ -387,33 +401,46 @@ function TurnTransaction.tick(m, now)
 	if m.phase == "over" then
 		return false
 	end
-	if m.phase == "draft1" then
-		if now >= m.deadline then
+	if m.phase == "draft1" or m.phase == "draft2" or m.phase == "round_draft" then
+		local changed = false
+		for _, pl in ipairs(m.players) do
+			if pl.disconnected and not pl.ready then
+				if #pl.build >= m.C.limit and m.phase == "round_draft" then
+					pl.ready = true
+				elseif pl.offer[1] then
+					ShopService.grantAugment(m, pl, pl.offer[1].id)
+					pl.ready = true
+				else
+					pl.ready = true
+				end
+				changed = true
+			end
+		end
+		if ShopService.allReady(m) or now >= m.deadline then
 			ShopService.resolveDraftTimeout(m)
-			ShopService.startDraft2(m, now)
+			if m.phase == "draft1" then
+				ShopService.startDraft2(m, now)
+			elseif m.phase == "draft2" then
+				startRound(m, now)
+			else
+				ShopService.startShop(m, now)
+			end
 			return true
 		end
-		return false
-	elseif m.phase == "draft2" then
-		if now >= m.deadline then
-			ShopService.resolveDraftTimeout(m)
-			startRound(m, now)
-			return true
-		end
-		return false
-	elseif m.phase == "round_draft" then
-		if now >= m.deadline then
-			ShopService.resolveDraftTimeout(m)
-			ShopService.startShop(m, now)
-			return true
-		end
-		return false
+		return changed
 	elseif m.phase == "shop" then
-		if now >= m.deadline then
+		local changed = false
+		for _, pl in ipairs(m.players) do
+			if pl.disconnected and not pl.ready then
+				pl.ready = true
+				changed = true
+			end
+		end
+		if ShopService.allReady(m) or now >= m.deadline then
 			startRound(m, now)
 			return true
 		end
-		return false
+		return changed
 	elseif m.phase == "turn" then
 		if now >= m.roundDeadline then
 			m.stats.roundTimeouts += 1

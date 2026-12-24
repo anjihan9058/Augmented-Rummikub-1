@@ -125,15 +125,15 @@ function EffectQueue.onRoundStart(m)
 		if MatchState.hasAugment(p, "A040") and (maxVP - p.vp) >= 2 and not p.matchCounts.A040_used then
 			p.matchCounts.A040_used = 1
 			jokerize(m, p, 2, "A040")
-			p.nextTurnFreeConvert += 1
+			p.pendingFreeConvert += 1
 			markR1(m, p)
 		end
 
-		-- A079 대연금술: up to 2 half-conversions on first base turn start.
+		-- A079 대연금술: up to 2 half-conversions usable right away (even before first turn).
 		if MatchState.hasAugment(p, "A079") then
-			p.nextTurnHalfConvert += 2
+			p.pendingHalfConvert += 2
 			markR1(m, p)
-			MatchState.emitAugment(m, "convert", "A079", { seat = p.seat, text = "반자유 변환권 +2 예약" })
+			MatchState.emitAugment(m, "convert", "A079", { seat = p.seat, text = "반자유 변환권 +2 지급" })
 		end
 	end
 
@@ -214,11 +214,11 @@ end
 
 function EffectQueue.executeConvert(m, seat, action)
 	local p = m.players[seat]
-	if m.phase ~= "turn" or m.active ~= seat or m.isExtraTurn then
-		return "기본 턴 시작에만 변환권을 쓸 수 있어요."
+	if m.phase ~= "turn" then
+		return "진행 중인 판에서만 변환권을 쓸 수 있어요."
 	end
-	if p.turnEdited then
-		return "편집 전 기본 턴 시작에만 변환권을 쓸 수 있어요."
+	if seat == m.active and (m.isExtraTurn or p.turnEdited) then
+		return "내 차례에서는 타일을 움직이기 전 기본 턴에만 변환권을 쓸 수 있어요."
 	end
 	local mode = action.mode -- "free" or "half"
 	local tid = action.tile
@@ -269,13 +269,13 @@ function EffectQueue.executeManualAbility(m, seat, action, now)
 	if not MatchState.hasAugment(p, id) then
 		return "보유하지 않은 증강체예요."
 	end
-	if m.phase ~= "turn" or m.active ~= seat or m.isExtraTurn then
-		return "기본 턴 시작에만 사용할 수 있어요."
+	if m.phase ~= "turn" then
+		return "진행 중인 판에서만 능력을 쓸 수 있어요."
 	end
-	if p.turnEdited then
-		return "타일을 움직이기 전에만 사용할 수 있어요."
+	if seat == m.active and (m.isExtraTurn or p.turnEdited) then
+		return "내 차례에서는 타일을 움직이기 전 기본 턴에만 사용할 수 있어요."
 	end
-	if p.turnManualUsed[id] then
+	if p.turnManualUsed[id] == m.turnId then
 		return "이 턴에 이미 사용한 능력이에요."
 	end
 
@@ -570,7 +570,7 @@ function EffectQueue.executeManualAbility(m, seat, action, now)
 		return "아직 지원되지 않는 수동 능력이에요."
 	end
 
-	p.turnManualUsed[id] = true
+	p.turnManualUsed[id] = m.turnId
 	MatchState.recordUsed(p, id)
 	markR1(m, p)
 	MatchState.logHistory(m, tostring(seat) .. "번 능력 사용: " .. def.name)

@@ -153,7 +153,7 @@ return function(C, Rules)
 					elseif id == "A076" and MatchState.hasCollab(me, "C017") then maxUses += 1
 					elseif id == "A078" and MatchState.hasCollab(me, "C029") then maxUses += 1 end
 					manualRem[id] = math.max(0, maxUses - (me.roundUses[id] or 0))
-					usedMap[id] = me.turnManualUsed[id] == true or manualRem[id] <= 0
+					usedMap[id] = me.turnManualUsed[id] == self.turnId or manualRem[id] <= 0
 				end
 			end
 			if me.tempAugment then
@@ -161,7 +161,7 @@ return function(C, Rules)
 				if def and def.kind ~= "passive" then
 					local maxUses = def.limit.max or 1
 					manualRem[me.tempAugment] = math.max(0, maxUses - (me.roundUses[me.tempAugment] or 0))
-					usedMap[me.tempAugment] = me.turnManualUsed[me.tempAugment] == true or manualRem[me.tempAugment] <= 0
+					usedMap[me.tempAugment] = me.turnManualUsed[me.tempAugment] == self.turnId or manualRem[me.tempAugment] <= 0
 				end
 			end
 		end

@@ -540,4 +540,48 @@ test("21. Draft 2 collab guarantee, A052 H0, A057 min-1, A068 temp, A074, C022, 
 	assert(#m7.players[2].hand == p2Before + 6, "expected +6, got " .. (#m7.players[2].hand - p2Before))
 end)
 
+-- 22. 30s draft/shop, 60s turn, all-ready skip, offline auto-ready, and off-turn augment/conversion usage
+test("22. 30s draft/shop, 60s turn, immediate transition, off-turn manual & convert", function()
+	assert(C.draftSeconds == 30 and C.shopSeconds == 30 and C.turnSeconds == 60)
+	local m = Engine.new(77, 0, 4)
+	assert(m.phase == "draft1" and m.deadline == 30)
+	-- All pick (with 1 offline auto-picked) advances immediately before deadline
+	m:command(1, { op = "pick", slot = 1 }, 2)
+	m:command(2, { op = "pick", slot = 1 }, 3)
+	m:command(3, { op = "pick", slot = 1 }, 4)
+	m:setDisconnected(4, true, 5)
+	assert(m:tick(5))
+	assert(m.phase == "draft2" and m.deadline == 35)
+
+	-- Complete draft2 -> round 1 turn with 60s turn clock
+	for i = 1, 3 do m:command(i, { op = "pick", slot = 1 }, 6) end
+	assert(m:tick(6))
+	assert(m.phase == "turn" and m.deadline == 66)
+
+	-- Off-turn manual ability (A071 recolor) & A001 attack by seat 2 while seat 1 is active!
+	local p2 = m.players[2]
+	local p3 = m.players[3]
+	equip(m, p2, { "A071", "A001" })
+	equip(m, p3, { "A079" })
+	p2.hand = { 1, 2, 3 }
+	p3.hand = { 7, 8, 9 }
+	m.tiles[1] = makeTile(5, 1)
+	m.tiles[7] = makeTile(10, 1)
+	p3.pendingHalfConvert = 2
+	assert(m.active == 1)
+	assert(not m:command(2, { op = "use", id = "A071", tile = 1, color = 3 }, 10))
+	assert(m.tiles[1].c == 3)
+	local p1Before = #m.players[1].hand
+	assert(not m:command(2, { op = "use", id = "A001", target = 1 }, 10))
+	assert(#m.players[1].hand >= p1Before) -- attack resolved (unless shielded)
+	-- Repeating same card in same turnId is blocked!
+	assert(m:command(2, { op = "use", id = "A071", tile = 1, color = 2 }, 10) ~= nil)
+	-- Off-turn pending half-conversion works immediately!
+	assert(not m:command(3, { op = "convert", mode = "half", tile = 7, color = 4 }, 10))
+	assert(m.tiles[7].c == 4 and p3.pendingHalfConvert == 1)
+	-- Draw advances turn immediately from seat 1 to seat 2
+	assert(not m:command(1, { op = "draw" }, 12))
+	assert(m.active == 2)
+end)
+
 print("ALL PASS:", passed, "tests")

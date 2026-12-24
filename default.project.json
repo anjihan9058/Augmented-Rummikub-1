@@ -1,0 +1,17 @@
+{
+  "name": "RummyChaos",
+  "tree": {
+    "$className": "DataModel",
+    "ReplicatedStorage": {
+      "Chaos": { "$path": "src/shared" }
+    },
+    "ServerScriptService": {
+      "ChaosServer": { "$path": "src/server" }
+    },
+    "StarterPlayer": {
+      "StarterPlayerScripts": {
+        "ChaosUI": { "$path": "src/client/Game.client.luau" }
+      }
+    }
+  }
+}

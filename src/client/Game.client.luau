@@ -1,4 +1,4 @@
--- RUMMY CHAOS v3.0 client UI. Server owns all authoritative state.
+-- RUMMY CHAOS v3.0 client UI with BGM/SFX, rich augment/collab VFX, augment strip & relaxed timers.
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local Input = game:GetService("UserInputService")
@@ -13,6 +13,10 @@ local Rules = require(shared:WaitForChild("Rules"))
 local remote = shared:WaitForChild("Match")
 local K = require(script:WaitForChild("Kit"))
 local Layout = require(script:WaitForChild("Layout"))
+local Audio = require(script:WaitForChild("Audio"))
+local Vfx = require(script:WaitForChild("Vfx"))
+
+Audio.init()
 
 local c = K.c
 local box, text, btn = K.box, K.text, K.button
@@ -45,15 +49,16 @@ root.Position = UDim2.fromScale(0.5, 0.5)
 local scale = Instance.new("UIScale")
 scale.Parent = root
 
-local toastLayer = box(gui, 0, 0, 1, 1, nil)
-toastLayer.Size = UDim2.fromScale(1, 1)
-toastLayer.ZIndex = 20
-toastLayer.Active = false
+-- Scaled non-blocking VFX overlay matching logical coordinates (W, H).
+local vfxLayer = box(root, 0, 0, 1, 1, nil)
+vfxLayer.Size = UDim2.fromScale(1, 1)
+vfxLayer.ZIndex = 30
+vfxLayer.Active = false
 
 local flashOverlay = box(gui, 0, 0, 1, 1, c.white)
 flashOverlay.Size = UDim2.fromScale(1, 1)
 flashOverlay.BackgroundTransparency = 1
-flashOverlay.ZIndex = 19
+flashOverlay.ZIndex = 29
 flashOverlay.Active = false
 
 local s, me, tiles, owned, activeCombos
@@ -64,13 +69,16 @@ local timer, roundTimer, bar, barWidth, dialogTimer
 local draft, selected, saved, positions = {}, {}, {}, {}
 local modal, inspect, skill, castMode = nil, nil, nil, nil
 local chosenTiles, refTile, color, number, delta, target = {}, nil, 1, 1, 1, nil
-local pendingReplace = nil -- { op, slot, augId, accept }
+local pendingReplace = nil
 local focusRecipe, filter = nil, 0
 local note, byNumber, animate = "", false, false
 local reduceMotion = false
 local nonceSeq = 0
 local lastEventSeq = 0
-local activeToasts = {}
+local lastCountdownSec = nil
+local wasMyTurn = false
+local scoreRects = {}
+local chipRefs = {}
 
 local COLOR_SHORT = { "빨", "파", "검", "주" }
 
@@ -97,10 +105,6 @@ local function targetVP()
 	return (s and s.targetVP) or C.target
 end
 
-local function groupIds(g)
-	return if type(g) == "table" and g.ids then g.ids else g
-end
-
 local function clearDraft()
 	draft, selected, saved = Rules.copyBoard(s and s.board or {}), {}, {}
 	note = ""
@@ -123,6 +127,7 @@ local function undo()
 		draft = table.remove(saved)
 	end
 	selected = {}
+	Audio.play("click")
 	refresh()
 end
 
@@ -135,6 +140,7 @@ local function toggle(id)
 	else
 		selected[id] = true
 	end
+	Audio.play("tileSelect")
 	refresh()
 end
 
@@ -153,6 +159,7 @@ end
 
 local function move(dest)
 	if not next(selected) then
+		Audio.play("error")
 		refresh("먼저 옮길 타일을 선택하세요.")
 		return
 	end
@@ -163,6 +170,7 @@ local function move(dest)
 	local moved = {}
 	for id in pairs(selected) do
 		if dest == -1 and not handSet[id] then
+			Audio.play("error")
 			refresh("내 손패 타일만 돌릴 수 있어요. (조커는 손패로 회수 불가)")
 			return
 		end
@@ -178,6 +186,7 @@ local function move(dest)
 		end
 	end
 	if dest >= 0 and size > 13 then
+		Audio.play("error")
 		refresh("한 조합은 최대 13개예요.")
 		return
 	end
@@ -213,14 +222,15 @@ local function move(dest)
 		draft[dest] = normalizeGroup(merged, g.ruleId, g.jokers, g.owner)
 	end
 	selected = {}
+	Audio.play("tilePlace")
 	refresh()
 end
 
 local function cycleJokerBinding()
-	-- Find a group containing a selected joker (or any joker in selected group).
 	local selList = {}
 	for id in pairs(selected) do table.insert(selList, id) end
 	if #selList == 0 then
+		Audio.play("error")
 		refresh("조커가 있는 조합의 타일을 선택하세요.")
 		return
 	end
@@ -259,6 +269,7 @@ local function cycleJokerBinding()
 				ruleId = nxt.ruleId,
 				owner = if nxt.ruleId then s.seat else nil,
 			}
+			Audio.play("click")
 			refresh("조커 지정 변경됨")
 			return
 		end
@@ -269,12 +280,14 @@ end
 local function hint()
 	local proposal = Rules.hint(s.board, s.hand or {}, tiles, owned, activeCombos, s.specialRem or {}, s.seat)
 	if not proposal then
+		Audio.play("error")
 		refresh("추천 조합이 없어요. 직접 재배치하거나 한 장 뽑으세요.")
 		return
 	end
 	remember()
 	draft, selected = proposal, {}
 	positions.board = math.huge
+	Audio.play("tilePlace")
 	refresh("추천 배치를 확인하고 제출하세요.")
 end
 
@@ -283,18 +296,22 @@ local function submit()
 	for _, id in ipairs(s.hand or {}) do handSet[id] = true end
 	local res, err = Rules.validate(s.board, handSet, handSet, tiles, draft, owned, activeCombos, s.specialRem or {}, s.seat)
 	if not res then
+		Audio.play("error")
 		refresh(err)
 		return
 	end
+	Audio.play("submit")
 	send("play", { board = draft })
 end
 
 local function openBuild(i)
+	Audio.play("click")
 	inspect = i
 	show("build")
 end
 
 local function openRecipes(focus)
+	Audio.play("click")
 	focusRecipe, filter = focus, 0
 	positions.combos = 0
 	show("combos")
@@ -306,40 +323,147 @@ local function glide(v, i)
 	end
 end
 
-local function pushToast(ev)
-	local textMsg = ev.text or ev.kind
-	if ev.seat then
-		local p = s.players[ev.seat]
-		local who = if p then p.name else (ev.seat .. "번")
-		textMsg = who .. " · " .. textMsg
+local function screenFlash(tint, punch)
+	if reduceMotion then
+		return
 	end
-	local tint = if ev.kind == "attack" then c.danger
-		elseif ev.kind == "gold" then c.gold
-		elseif ev.kind == "combo" then c.purple
-		elseif ev.kind == "extra" then c.accent
-		elseif ev.kind == "block" or ev.kind == "reflect" then c.blue
-		else c.purple
+	flashOverlay.BackgroundColor3 = tint
+	flashOverlay.BackgroundTransparency = if punch then 0.80 else 0.88
+	K.tween(flashOverlay, { BackgroundTransparency = 1 }, if punch then 0.34 else 0.24)
+	local mag = if punch then 7 else 4
+	local orig = root.Position
+	root.Position = UDim2.new(0.5, mag, 0.5, math.floor(mag * 0.6))
+	K.tween(root, { Position = orig }, if punch then 0.22 else 0.16)
+end
 
-	local yOff = 84 + (#activeToasts % 4) * 40
-	local tw = 310
-	local toast = K.toast(toastLayer, toastLayer.AbsoluteSize.X / 2 - tw / 2, yOff, tw, 34, textMsg, tint)
-	table.insert(activeToasts, toast)
-	if not reduceMotion and (ev.kind == "attack" or ev.kind == "combo") then
-		flashOverlay.BackgroundColor3 = tint
-		flashOverlay.BackgroundTransparency = 0.88
-		K.tween(flashOverlay, { BackgroundTransparency = 1 }, 0.25)
-		local orig = root.Position
-		root.Position = UDim2.new(0.5, 4, 0.5, 2)
-		K.tween(root, { Position = orig }, 0.16)
+local function eventBurstLabel(ev)
+	if ev.kind == "attack" then
+		return "+" .. tostring(ev.amount or 0) .. "장!"
+	elseif ev.kind == "block" then
+		return if ev.name then ev.name else "방어!"
+	elseif ev.kind == "reflect" then
+		return "반사 +" .. tostring(ev.amount or 0)
+	elseif ev.kind == "gold" then
+		return "+" .. tostring(ev.amount or 0) .. "G"
+	elseif ev.kind == "joker" then
+		return "조커 +" .. tostring(ev.count or 1)
+	elseif ev.kind == "extra" then
+		return "추가 턴!"
+	elseif ev.kind == "convert" then
+		return "변환!"
+	elseif ev.kind == "collab_unlock" then
+		return "콜라보!"
 	end
-	-- Non-blocking <= 0.8s overlay (§7)
-	task.delay(0.75, function()
-		if toast.Parent then
-			toast:Destroy()
+	return nil
+end
+
+local function eventTint(ev)
+	if ev.isCollab or ev.kind == "collab_unlock" then
+		return if (ev.tier or 0) >= 4 then K.grades[4] else c.purple
+	elseif ev.kind == "attack" then
+		return c.danger
+	elseif ev.kind == "gold" then
+		return c.gold
+	elseif ev.kind == "block" or ev.kind == "reflect" then
+		return c.blue
+	elseif ev.kind == "extra" or ev.kind == "round_win" or ev.kind == "match_win" then
+		return c.accent
+	end
+	return c.purple
+end
+
+local function dispatchEvent(ev)
+	local cardDef = if ev.source then (C.byId[ev.source] or C.comboById[ev.source]) else nil
+	local p = if ev.seat then s.players[ev.seat] else nil
+	local who = if p then p.name else ""
+	local tint = eventTint(ev)
+	local isAugment = ev.source and (string.sub(ev.source, 1, 1) == "A" or string.sub(ev.source, 1, 1) == "C")
+	local isBig = ev.isCollab == true
+		or ev.kind == "collab_unlock"
+		or ev.kind == "round_win"
+		or ev.kind == "match_win"
+		or (ev.tier or 0) >= 4
+
+	-- Audio cues
+	if ev.kind == "match_win" or ev.kind == "round_win" then
+		Audio.play("victory")
+	elseif ev.kind == "collab_unlock" or (ev.isCollab and ev.kind == "combo") then
+		Audio.play("combo")
+	elseif (ev.tier or 0) >= 4 and isAugment then
+		Audio.play("transcendent")
+	elseif ev.kind == "attack" then
+		Audio.play("attack")
+	elseif ev.kind == "block" then
+		Audio.play("block")
+	elseif ev.kind == "reflect" then
+		Audio.play("reflect")
+	elseif ev.kind == "gold" then
+		Audio.play("gold")
+	elseif ev.kind == "joker" then
+		Audio.play("joker")
+	elseif ev.kind == "convert" then
+		Audio.play("convert")
+	elseif ev.kind == "extra" then
+		Audio.play("extra")
+	elseif ev.kind == "luck" or ev.kind == "free" then
+		Audio.play("draftPick", ev.tier or 2)
+	end
+
+	-- Visual cut-in for Collabs, X-tier augments, and Victory
+	if isBig then
+		Vfx.showCutIn(vfxLayer, W, H, ev, cardDef, who, reduceMotion)
+		screenFlash(tint, true)
+	elseif isAugment then
+		Vfx.showActivation(vfxLayer, W, H, ev, cardDef, who, reduceMotion)
+		if ev.kind == "attack" then
+			screenFlash(c.danger, false)
+		elseif ev.kind == "reflect" then
+			screenFlash(c.blue, false)
 		end
-		local idx = table.find(activeToasts, toast)
-		if idx then table.remove(activeToasts, idx) end
-	end)
+	end
+
+	-- Energy beam between scorecards (attack or reflect)
+	if ev.kind == "attack" and ev.from and ev.seat and scoreRects[ev.from] and scoreRects[ev.seat] then
+		Vfx.attackBeam(vfxLayer, scoreRects[ev.from], scoreRects[ev.seat], c.danger, reduceMotion)
+	elseif ev.kind == "reflect" and ev.seat and ev.to and scoreRects[ev.seat] and scoreRects[ev.to] then
+		Vfx.attackBeam(vfxLayer, scoreRects[ev.seat], scoreRects[ev.to], c.blue, reduceMotion)
+	end
+
+	-- Floating burst on affected player's scorecard
+	local label = eventBurstLabel(ev)
+	if label and ev.seat and scoreRects[ev.seat] then
+		Vfx.playerBurst(vfxLayer, scoreRects[ev.seat], label, tint, reduceMotion)
+	end
+
+	-- Pulse matching owned augment chip in the Augment Strip
+	if ev.source and chipRefs[ev.source] and (ev.seat == s.seat or ev.from == s.seat) then
+		Vfx.pulseChip(chipRefs[ev.source], tint, reduceMotion)
+	end
+end
+
+local function processEvents(newEvents)
+	if not newEvents then
+		return
+	end
+	local batch = {}
+	for _, ev in ipairs(newEvents) do
+		if ev.seq and ev.seq > lastEventSeq then
+			lastEventSeq = ev.seq
+			table.insert(batch, ev)
+		end
+	end
+	for idx, ev in ipairs(batch) do
+		local delay = math.min(0.9, (idx - 1) * 0.14)
+		if delay == 0 then
+			dispatchEvent(ev)
+		else
+			task.delay(delay, function()
+				if s then
+					dispatchEvent(ev)
+				end
+			end)
+		end
+	end
 end
 
 local function formatMMSS(sec)
@@ -351,100 +475,193 @@ local function header()
 	local inner = W - P * 2
 	if s.phase == "lobby" then
 		K.logo(page, P, 9)
-		local t = if port then 118 else 132
-		btn(page, W - P - 2 * t - 10, 12, t, 43, "콜라보 도감", "quiet", function()
+		local tw = if port then 64 else 82
+		btn(page, W - P - tw * 4 - 24, 12, tw, 43, if Audio.isBgmEnabled() then "♪ 켬" else "♪ 끔", "quiet", function()
+			Audio.setBgmEnabled(not Audio.isBgmEnabled())
+			render()
+		end, 13)
+		btn(page, W - P - tw * 3 - 16, 12, tw, 43, if Audio.isSfxEnabled() then "음 켬" else "음 끔", "quiet", function()
+			Audio.setSfxEnabled(not Audio.isSfxEnabled())
+			render()
+		end, 13)
+		btn(page, W - P - tw * 2 - 8, 12, tw, 43, if port then "도감" else "콜라보", "quiet", function()
 			openRecipes()
-		end, 15)
-		btn(page, W - P - t, 12, t, 43, "게임 방법", "quiet", function()
+		end, 14)
+		btn(page, W - P - tw, 12, tw, 43, if port then "규칙" else "도움말", "quiet", function()
 			show("help")
-		end, 15)
+		end, 14)
 		return
 	end
 	if not port then
 		K.logo(page, P, 8)
 	end
-	local x = if port then P else 285
+	local x = if port then P else 280
 	local title = if s.phase == "draft1"
 		then "초반 선택 1/2"
 		elseif s.phase == "draft2" then "초반 선택 2/2"
 		elseif s.phase == "round_draft" then "판 종료 선택"
-		elseif s.phase == "shop" then "상점 (10초)"
+		elseif s.phase == "shop" then "상점 (" .. C.shopSeconds .. "초)"
 		elseif s.phase == "over" then "경기 종료"
 		else "판 " .. s.round .. (if s.isExtraTurn then " · 추가턴" else "")
-	text(page, x, 10, if port then 148 else 185, 42, title, if port then 18 else 21, if s.isExtraTurn then c.gold else c.white)
+	text(page, x, 10, if port then 142 else 172, 42, title, if port then 17 else 20, if s.isExtraTurn then c.gold else c.white)
 	if s.phase == "turn" then
-		roundTimer = text(page, x + (if port then 140 else 170), 11, 90, 40, "3:00", 16, c.sub, "left", "display")
+		roundTimer = text(page, x + (if port then 118 else 148), 11, 74, 40, "5:00", 16, c.sub, "left", "display")
 	else
 		roundTimer = nil
 	end
-	local ax = if port then 235 else 545
-	local tw = if port then 96 else 145
+	local ax = if port then 196 else 506
+	local tw = if port then 72 else 112
 	local active = s.players[s.active]
 	local name = if myTurn()
 		then "내 차례"
 		elseif s.phase == "turn" and active then active.name
 		elseif s.phase == "over" then "다음 경기"
 		else "남은 시간"
-	text(page, ax, 11, tw, 42, name, if port then 16 else 18, if myTurn() then c.accent else c.sub, "right")
-	timer = text(page, ax + tw + 6, 7, 74, 49, "", 26, c.accent, "center", "display")
-	local bw = if port then 74 else 108
-	btn(page, W - P - bw * 3 - 16, 11, bw, 42, if reduceMotion then "연출끔" else "연출켬", "quiet", function()
+	text(page, ax, 11, tw, 42, name, if port then 14 else 17, if myTurn() then c.accent else c.sub, "right")
+	timer = text(page, ax + tw + 4, 7, 64, 49, "", 25, c.accent, "center", "display")
+
+	local bw = if port then 54 else 72
+	local bx = W - P - bw * 5 - 24
+	btn(page, bx, 11, bw, 42, if Audio.isBgmEnabled() then "♪켬" else "♪끔", "quiet", function()
+		Audio.setBgmEnabled(not Audio.isBgmEnabled())
+		render()
+	end, 12)
+	btn(page, bx + bw + 6, 11, bw, 42, if Audio.isSfxEnabled() then "음켬" else "음끔", "quiet", function()
+		Audio.setSfxEnabled(not Audio.isSfxEnabled())
+		render()
+	end, 12)
+	btn(page, bx + (bw + 6) * 2, 11, bw, 42, if reduceMotion then "연출끔" else "연출켬", "quiet", function()
 		reduceMotion = not reduceMotion
 		render()
-	end, 14)
-	btn(page, W - P - bw * 2 - 8, 11, bw, 42, if port then "도감" else "콜라보", "quiet", function()
+	end, 12)
+	btn(page, bx + (bw + 6) * 3, 11, bw, 42, if port then "도감" else "콜라보", "quiet", function()
 		openRecipes()
-	end, 15)
-	btn(page, W - P - bw, 11, bw, 42, if port then "규칙" else "도움말", "quiet", function()
+	end, 13)
+	btn(page, bx + (bw + 6) * 4, 11, bw, 42, if port then "규칙" else "도움말", "quiet", function()
 		show("help")
-	end, 15)
+	end, 13)
 	barWidth = inner
 	box(page, P, 62, inner, 5, c.tile, 3)
 	bar = box(page, P, 62, inner, 5, c.accent, 3)
 end
 
 local function scores()
+	scoreRects = {}
 	local columns = if port then 2 else #s.players
 	local sw = (W - 2 * P - (columns - 1) * 12) / columns
-	local h = if compact then 82 else 98
+	local h = if compact then 76 else 88
 	local tgt = targetVP()
 	for i, p in ipairs(s.players) do
 		local x = P + ((i - 1) % columns) * (sw + 12)
-		local y = 78 + math.floor((i - 1) / columns) * (h + 10)
+		local y = 74 + math.floor((i - 1) / columns) * (h + 8)
+		scoreRects[i] = { x = x, y = y, w = sw, h = h }
 		local active = s.active == i
 		local isTarget = i ~= s.seat and s.selectedTarget == i
 		local v = K.hit(page, x, y, sw, h, function()
+			Audio.play("click")
 			if i ~= s.seat and s.seat > 0 then
 				send("target", { target = i })
 			else
 				openBuild(i)
 			end
 		end)
-		local face = box(v, 0, 0, sw, h, if active then c.active else c.base, 15)
+		local face = box(v, 0, 0, sw, h, if active then c.active else c.base, 14)
 		local strokeColor = if isTarget then c.danger elseif active then c.accent else c.edge
 		K.stroke(face, strokeColor, if isTarget or active then 2.2 else 1, if isTarget or active then 0.02 else 0.55)
-		local sz = if compact then 36 else 42
-		K.avatar(face, 11, 10, sz, i)
-		local tx = sz + 20
+		local sz = if compact then 34 else 40
+		K.avatar(face, 10, 8, sz, i)
+		local tx = sz + 18
 		local tag = if i == s.seat then " · 나" elseif isTarget then " · 표적" elseif p.disconnected then " · 이탈" else ""
-		text(face, tx, 5, sw - tx - 72, 24, p.name .. tag, 16, if isTarget then c.danger else c.white)
-		text(face, sw - 68, 5, 56, 24, p.vp .. "/" .. tgt, 17, if p.vp >= tgt - 1 then c.gold else c.sub, "right", "display")
-		local stats = p.count .. "장  " .. p.gold .. "G  증강" .. #p.build
-			.. (if p.vault and p.vault > 0 then "  금고" .. p.vault else "")
-			.. (if p.shield > 0 then "  방" .. p.shield else "")
-			.. (if p.reflect > 0 then "  반" .. p.reflect else "")
-		text(face, tx, 29, sw - tx - 8, 22, stats, 13, if active then c.accent else c.sub)
-		-- Small build inspect button so clicking card selects target while still inspecting builds!
-		btn(face, sw - 66, h - 42, 56, 24, "빌드", "quiet", function()
+		text(face, tx, 4, sw - tx - 66, 22, p.name .. tag, 15, if isTarget then c.danger else c.white)
+		text(face, sw - 64, 4, 54, 22, p.vp .. "/" .. tgt, 16, if p.vp >= tgt - 1 then c.gold else c.sub, "right", "display")
+		local stats = p.count .. "장 " .. p.gold .. "G 증강" .. #p.build
+			.. (if p.vault and p.vault > 0 then " 금고" .. p.vault else "")
+			.. (if p.shield > 0 then " 방" .. p.shield else "")
+			.. (if p.reflect > 0 then " 반" .. p.reflect else "")
+		text(face, tx, 26, sw - tx - 8, 20, stats, 12, if active then c.accent else c.sub)
+		btn(face, sw - 62, h - 38, 52, 22, "빌드", "quiet", function()
 			openBuild(i)
-		end, 12)
-		-- VP pips
-		local unit = (sw - 84 - (tgt - 1) * 4) / tgt
+		end, 11)
+		local unit = (sw - 78 - (tgt - 1) * 4) / tgt
 		for j = 1, tgt do
-			box(face, 12 + (j - 1) * (unit + 4), h - 18, unit, 7, if j <= p.vp then K.seats[i] else c.edge, 3)
+			box(face, 12 + (j - 1) * (unit + 4), h - 15, unit, 6, if j <= p.vp then K.seats[i] else c.edge, 3)
 		end
 	end
-	return 78 + math.ceil(#s.players / columns) * (h + 10) + 4
+	return 74 + math.ceil(#s.players / columns) * (h + 8) + 2
+end
+
+local function augmentStrip(topY)
+	chipRefs = {}
+	if not me then
+		return topY
+	end
+	local ids = table.clone(me.build or {})
+	if me.tempAugment then
+		table.insert(ids, me.tempAugment)
+	end
+	local comboIds = me.combos or {}
+	if #ids == 0 and #comboIds == 0 then
+		return topY
+	end
+	local h = 34
+	local w = W - P * 2
+	local strip = box(page, P, topY, w, h, c.deep, 10)
+	strip.BackgroundTransparency = 0.25
+	K.stroke(strip, c.edge, 1, 0.5)
+	text(strip, 10, 0, 56, h, "내 증강", 12, c.dim, "left", "bold")
+	local x = 68
+	local maxW = w - 10
+	for _, cid in ipairs(comboIds) do
+		local cdef = C.comboById[cid]
+		if cdef and x + 104 <= maxW then
+			local cw = math.min(118, math.max(76, #cdef.name * 10 + 24))
+			local chip = K.hit(strip, x, 4, cw, h - 8, function()
+				openRecipes()
+			end, 7)
+			chip.BackgroundColor3 = c.purple:Lerp(c.deep, 0.55)
+			chip.BackgroundTransparency = 0.1
+			local tint = if cdef.tier >= 3 then K.grades[4] else c.purple
+			K.stroke(chip, tint, 1.5, 0.1)
+			text(chip, 4, 0, cw - 8, h - 8, "★ " .. cdef.name, 11, c.white, "center", "bold")
+			chipRefs[cid] = chip
+			x += cw + 5
+		end
+	end
+	for _, id in ipairs(ids) do
+		local def = C.byId[id]
+		if def and x + 70 <= maxW then
+			local isTemp = (id == me.tempAugment)
+			local isUsable = def.kind ~= "passive"
+				and myTurn()
+				and not s.isExtraTurn
+				and not s.turnEdited
+				and not s.retryActive
+				and ((s.manualRem and s.manualRem[id]) or 0) > 0
+				and not (s.used and s.used[id])
+			local cw = math.min(106, math.max(66, #def.name * 9 + 18))
+			local accent = K.grades[def.tier]
+			local chip = K.hit(strip, x, 4, cw, h - 8, function()
+				if isUsable then
+					Audio.play("click")
+					skill = id
+					castMode = nil
+					chosenTiles, refTile = {}, nil
+					color, number, delta = 1, 1, 1
+					target = s.selectedTarget
+					show("cast")
+				else
+					openBuild(s.seat)
+				end
+			end, 7)
+			chip.BackgroundColor3 = if isUsable then accent:Lerp(c.bg, 0.55) else c.tile
+			chip.BackgroundTransparency = 0.12
+			K.stroke(chip, accent, if isUsable then 2 else 1.1, if isUsable then 0.0 else 0.35)
+			text(chip, 4, 0, cw - 8, h - 8, (if isTemp then "임시:" else "") .. def.name, 11, if isUsable then c.white else accent, "center", "bold")
+			chipRefs[id] = chip
+			x += cw + 5
+		end
+	end
+	return topY + h + 6
 end
 
 local function poster(v, w, h)
@@ -475,7 +692,7 @@ local function poster(v, w, h)
 		K.tile(parent, 0, 0, 142, 192, { n = 9, c = idx, joker = false }, nil)
 		glide(parent, j)
 	end
-	text(art, 8, 489, 634, 43, "v3.0  ·  초반 증강 2개  ·  증강 100 / 콜라보 40  ·  " .. targetVP() .. "승제", 18, c.sub, "center")
+	text(art, 8, 489, 634, 43, "v3.0  ·  초반 증강 2개  ·  턴 " .. C.turnSeconds .. "초  ·  " .. targetVP() .. "승제", 18, c.sub, "center")
 end
 
 local function lobby()
@@ -506,6 +723,7 @@ local function lobby()
 	end
 	if s.seat == 1 then
 		btn(v, 25, h - 156, w - 50, 38, if s.testMode then "모드: 2승 테스트 (클릭 전환)" else "모드: 3승 정규 (클릭 전환)", "secondary", function()
+			Audio.play("click")
 			send("setMode", { testMode = not s.testMode })
 		end, 15)
 	end
@@ -513,7 +731,7 @@ local function lobby()
 		v, 25, h - 106, w - 50, 60,
 		if s.count < 2 then "친구를 기다리는 중" elseif s.seat == 1 then s.count .. "인 경기 시작  →" else "방장의 시작 대기 중",
 		"primary",
-		if s.seat == 1 and s.count >= 2 then function() send("start", { size = s.count }) end else nil,
+		if s.seat == 1 and s.count >= 2 then function() Audio.play("click"); send("start", { size = s.count }) end else nil,
 		20
 	)
 end
@@ -544,17 +762,20 @@ local function drawRail(parent, x, y, w, h)
 		text(card, 16, top, w - 32, 26, "행운의 뽑기: 1장 선택", 15, c.gold)
 		for i, id in ipairs(s.pendingDrawPick) do
 			K.tile(card, 18 + (i - 1) * 76, top + 30, 62, 78, tiles[id], function()
+				Audio.play("draw")
 				send("pickDraw", { pick = i })
 			end)
 		end
 	elseif s.retryActive then
 		text(card, 16, top, w - 32, 26, "재시도 중 (남은 시간 배치 가능)", 14, c.gold)
 		btn(card, 16, top + 34, w - 32, 48, "배치 없이 턴 종료", "secondary", function()
+			Audio.play("click")
 			send("endRetry")
 		end, 15)
 	else
 		local label = if s.pile > 0 then "1장 뽑고 턴 종료" else "패스 (더미 소진)"
 		btn(card, 16, top + 12, w - 32, 54, label, if s.pile > 0 then "secondary" else "quiet", function()
+			Audio.play("draw")
 			send("draw")
 		end, 17)
 		text(card, 16, top + 74, w - 32, 44, "뽑으면 미제출 배치는 취소돼요. (재시도 보유 시 계속 배치)", 13, c.dim, nil, "regular", true)
@@ -633,7 +854,6 @@ local function rack(parent, x, y, w, h, check, selection)
 	local extraInfo = ""
 	if (s.pendingFreeConvert or 0) > 0 then extraInfo ..= "자유변환 " .. s.pendingFreeConvert .. "  " end
 	if (s.pendingHalfConvert or 0) > 0 then extraInfo ..= "반자유변환 " .. s.pendingHalfConvert .. "  " end
-	if me.tempAugment and C.byId[me.tempAugment] then extraInfo ..= "임시:" .. C.byId[me.tempAugment].name .. "  " end
 	if extraInfo == "" then
 		extraInfo = if selection > 0 then selection .. "장 선택" elseif #me.names > 0 then table.concat(me.names, " · ") else "증강 " .. #me.build .. "개"
 	end
@@ -642,6 +862,7 @@ local function rack(parent, x, y, w, h, check, selection)
 	for j, mode in ipairs({ "색상순", "숫자순" }) do
 		local chosenMode = (j == 2) == byNumber
 		local tab = K.hit(v, w - 16 - (3 - j) * (sw + 5), 6, sw, 31, function()
+			Audio.play("click")
 			byNumber = j == 2
 			positions.hand = 0
 			refresh()
@@ -686,15 +907,15 @@ redrawBoard = function()
 		selection += 1
 		if not check.private[id] or not check.placed[id] then canReturn = false end
 	end
-	local ah = if compact then 48 else 56
+	local ah = if compact then 46 else 54
 	local footer = if port and myTurn() then 2 * ah + 10 else ah
-	local bottom = H - (if compact then 10 else 16) - footer
-	local rackH = if port then 206 elseif compact then 114 else 142
-	local ry = bottom - 12 - rackH
-	local h = ry - top - 12
+	local bottom = H - (if compact then 10 else 14) - footer
+	local rackH = if port then 200 elseif compact then 110 else 136
+	local ry = bottom - 10 - rackH
+	local h = ry - top - 10
 	local sideW = if port then w else 296
-	drawFelt(turnBody, P, top, if port then w else w - sideW - 12, if port then h - 108 else h, check, selection)
-	drawRail(turnBody, if port then P else W - P - sideW, if port then ry - 102 else top, sideW, if port then 96 else h)
+	drawFelt(turnBody, P, top, if port then w else w - sideW - 12, if port then h - 104 else h, check, selection)
+	drawRail(turnBody, if port then P else W - P - sideW, if port then ry - 100 else top, sideW, if port then 94 else h)
 	rack(turnBody, P, ry, w, rackH, check, selection)
 	if not myTurn() then
 		text(turnBody, P, bottom, w - 205, ah, "상대 차례 대기 중 (초상 클릭 = 표적 변경)", 16, c.dim)
@@ -705,7 +926,7 @@ redrawBoard = function()
 	end
 	local x = P
 	local function action(width, caption, style, fn)
-		btn(turnBody, x, bottom, width, ah, caption, style, fn, if port then 15 else 15)
+		btn(turnBody, x, bottom, width, ah, caption, style, fn, 15)
 		x += width + 8
 	end
 	local split = if port then (w - 32) / 5 else (w - 64) * 0.105
@@ -713,7 +934,7 @@ redrawBoard = function()
 	action(split, "손패 복귀", "quiet", if selection > 0 and canReturn then function() move(-1) end else nil)
 	action(split, "조커 지정", "quiet", if selection > 0 then cycleJokerBinding else nil)
 	action(split, "되돌리기", "quiet", if #saved > 0 then undo else nil)
-	action(split, "초기화", "quiet", if #saved > 0 or selection > 0 then function() clearDraft(); refresh() end else nil)
+	action(split, "초기화", "quiet", if #saved > 0 or selection > 0 then function() Audio.play("click"); clearDraft(); refresh() end else nil)
 	if port then
 		bottom += ah + 10
 		x = P
@@ -728,11 +949,12 @@ redrawBoard = function()
 		end
 	end
 	action(u, "추천 배치", "rune", hint)
-	action(u, if canUseSkill then "능력/변환" else "내 증강", "ability", function() show("skills") end)
+	action(u, if canUseSkill then "능력/변환" else "내 증강", "ability", function() Audio.play("click"); show("skills") end)
 	action(W - P - x, if check.valid then "확정 (" .. check.count .. "장) →" else "제출하기", "primary", if check.valid then submit else nil)
 end
 
 local function triggerReplace(op, slot, augId, accept)
+	Audio.play("click")
 	pendingReplace = { op = op, slot = slot, augId = augId, accept = accept }
 	show("replace")
 end
@@ -767,6 +989,11 @@ local function cardView(v, w, h, o, isDraft)
 		if atCap then
 			triggerReplace(if isDraft then "pick" else "buy", o.slot, id, true)
 		else
+			if isDraft then
+				Audio.play("draftPick", t)
+			else
+				Audio.play("shopBuy")
+			end
 			send(if isDraft then "pick" else "buy", { slot = o.slot })
 		end
 	end
@@ -836,9 +1063,9 @@ local function market()
 	if isDraft then
 		local title = if s.phase == "draft1" then "초반 무료 증강 1/2 (빌드 핵심)"
 			elseif s.phase == "draft2" then "초반 무료 증강 2/2 (콜라보 보장)"
-			else "판 종료 무료 증강 (8초)"
+			else "판 종료 무료 증강 (" .. C.draftSeconds .. "초)"
 		text(page, P, y, w, 46, title, 30, c.white, "center")
-		text(page, P, y + 44, w, 28, "보유 " .. #me.build .. "/" .. C.limit .. " · 시간 초과 시 첫 후보 자동 선택", 15, c.dim, "center")
+		text(page, P, y + 44, w, 28, "보유 " .. #me.build .. "/" .. C.limit .. " · 전원 선택 시 즉시 시작 · 시간 초과 시 첫 후보", 15, c.dim, "center")
 		y += 82
 	else
 		text(page, P, y, w * 0.5, 42, "상점  ·  " .. me.gold .. "G", 24, c.gold)
@@ -868,30 +1095,32 @@ local function market()
 	end
 	if isDraft then
 		if s.phase == "round_draft" and #me.build >= C.limit then
-			btn(page, W / 2 - 110, H - 54, 220, 42, "건너뛰기", "quiet", function() send("skip") end, 15)
+			btn(page, W / 2 - 110, H - 54, 220, 42, "건너뛰기", "quiet", function() Audio.play("click"); send("skip") end, 15)
 		end
 		return
 	end
 	local yy = H - foot + 12
 	local bw = math.floor((w - 24) * 0.30)
 	local rr = if (s.freeRerolls or 0) > 0 then "무료 " .. s.freeRerolls .. "회" else C.rerollCost .. "G"
-	btn(page, P, yy, bw, 52, "리롤 (" .. rr .. ")", "secondary", if (s.freeRerolls or 0) > 0 or me.gold >= C.rerollCost then function() send("reroll") end else nil, 16)
+	btn(page, P, yy, bw, 52, "리롤 (" .. rr .. ")", "secondary", if (s.freeRerolls or 0) > 0 or me.gold >= C.rerollCost then function() Audio.play("reroll"); send("reroll") end else nil, 16)
 	btn(page, P + bw + 12, yy, bw, 52, "내 콜라보 (" .. #me.combos .. ")", "ability", function() openRecipes() end, 16)
-	btn(page, P + 2 * bw + 24, yy, w - 2 * bw - 24, 52, "준비 완료 →", "primary", function() send("ready") end, 18)
+	btn(page, P + 2 * bw + 24, yy, w - 2 * bw - 24, 52, "준비 완료 →", "primary", function() Audio.play("click"); send("ready") end, 18)
 end
 
 local tips = {
 	{ "판과 승점", "4인 기본, 12장 배분, 최초 30점 제한 없음. 손패 0장 1위만 +1점, 먼저 3점(테스트 2점)이면 매치 승리. 승점 조작 증강 없음." },
-	{ "타이머", "판 전체 180초(선택·상점 제외), 기본 턴 18초, 추가 턴 10초. 시간 종료 시 손패 개수→숫자 합(조커 30)→시작 순서." },
+	{ "타이머", "판 전체 " .. C.roundSeconds .. "초(선택·상점 제외), 기본 턴 " .. C.turnSeconds .. "초(최소 " .. C.minTurnSeconds .. "초), 추가 턴 " .. C.extraTurnSeconds .. "초. 시간 종료 시 손패 개수→숫자 합(조커 30)→시작 순서." },
 	{ "조커/특수", "일반 조합당 조커 최대 1개·실제 타일 2개 이상. 조커 회수 후 같은 턴 재사용만 인정. 특수 조합은 생성자만 확장 가능." },
-	{ "드래프트/상점", "시작 전 무료 2회(8초, 2회차 콜라보 보장). 판 종료마다 +5G·무료 1회·상점 10초. 이자·연승 없음. 상한 10개." },
+	{ "드래프트/상점", "시작 전 무료 2회(" .. C.draftSeconds .. "초, 2회차 콜라보 보장). 판 종료마다 +5G·무료 1회·상점 " .. C.shopSeconds .. "초. 전원 준비 시 즉시 진행. 상한 10개." },
 	{ "공격/방어", "상대 초상 클릭으로 공격 표적 변경. 라운드별 1회 정상·2회 절반 올림·3회 면역. 상한 6장(초월 포함 8장)." },
+	{ "오디오/연출", "상단 ♪(배경음악) / 음(효과음) / 연출(흔들림·섬광) 버튼으로 각각 토글할 수 있습니다." },
 	{ "단축키", "H 추천 · G 묶기 · R 손패 복귀 · Z 되돌리기 · A 능력/변환 · Enter 제출 · Esc 닫기" },
 }
 
 local function startCast(id, mode)
+	Audio.play("click")
 	skill = id
-	castMode = mode -- nil for augment, "free" or "half" for pending conversion rights
+	castMode = mode
 	chosenTiles = {}
 	refTile = nil
 	color, number, delta = 1, 1, 1
@@ -900,6 +1129,7 @@ local function startCast(id, mode)
 end
 
 local function togglePickTile(tid, maxN)
+	Audio.play("tileSelect")
 	local idx = table.find(chosenTiles, tid)
 	if idx then
 		table.remove(chosenTiles, idx)
@@ -967,6 +1197,7 @@ local function replaceView(v, w, h)
 			local pr = pendingReplace
 			pendingReplace = nil
 			show(nil)
+			Audio.play("draftPick", newDef and newDef.tier or 2)
 			send(pr.op, { slot = pr.slot, accept = pr.accept, replaceId = id })
 		end, 14)
 	end
@@ -974,6 +1205,7 @@ local function replaceView(v, w, h)
 		btn(v, w / 2 - 90, h - 58, 180, 42, "무료 증강 포기", "quiet", function()
 			pendingReplace = nil
 			show(nil)
+			Audio.play("click")
 			send("claimFree", { accept = false })
 		end, 14)
 	end
@@ -988,6 +1220,7 @@ local function recipes(v, w, h)
 	local tw = (w - 76) / 4
 	for i, name in ipairs({ "전체", "일반", "특수", "초월" }) do
 		btn(v, 23 + (i - 1) * (tw + 10), 74, tw, 38, name, if filter == i - 1 then "primary" else "secondary", function()
+			Audio.play("click")
 			filter = i - 1
 			positions.combos = 0
 			show("combos")
@@ -1029,7 +1262,7 @@ local function castView(v, w, h)
 		local j = 0
 		for i, p in ipairs(s.players) do
 			if i ~= s.seat then
-				local a = K.hit(v, 22 + j * (tw + 10), 156, tw, 110, function() target = i; show("cast") end, 12)
+				local a = K.hit(v, 22 + j * (tw + 10), 156, tw, 110, function() Audio.play("click"); target = i; show("cast") end, 12)
 				a.BackgroundColor3 = if target == i then c.active else c.tile
 				K.stroke(a, if target == i then c.danger else c.edge, if target == i then 2 else 1)
 				text(a, 10, 14, tw - 20, 28, p.name, 16, c.white, "center")
@@ -1047,9 +1280,11 @@ local function castView(v, w, h)
 				local isChosen = table.find(chosenTiles, id) ~= nil or refTile == id
 				K.tile(handArea, 4 + (i - 1) % cols * 58, 6 + math.floor((i - 1) / cols) * 72, 50, 62, t, function()
 					if needsRef and not refTile then
+						Audio.play("tileSelect")
 						refTile = id
 						show("cast")
 					elseif needsRef and refTile == id then
+						Audio.play("tileSelect")
 						refTile = nil
 						show("cast")
 					else
@@ -1065,6 +1300,7 @@ local function castView(v, w, h)
 		local bw = (w - 52) / 4
 		for i = 1, 4 do
 			btn(v, 22 + (i - 1) * (bw + 4), ry, bw, 40, C.colors[i], if color == i then "primary" else "secondary", function()
+				Audio.play("click")
 				color = i
 				show("cast")
 			end, 14)
@@ -1075,6 +1311,7 @@ local function castView(v, w, h)
 		local bw = (w - 46) / 13
 		for i = 1, 13 do
 			btn(v, 22 + (i - 1) * bw, ry, bw - 3, 40, tostring(i), if number == i then "primary" else "secondary", function()
+				Audio.play("click")
 				number = i
 				show("cast")
 			end, 14)
@@ -1086,6 +1323,7 @@ local function castView(v, w, h)
 		local bw = (w - 46) / #opts
 		for i, d in ipairs(opts) do
 			btn(v, 22 + (i - 1) * bw, ry, bw - 6, 40, (if d > 0 then "+" else "") .. d, if delta == d then "primary" else "secondary", function()
+				Audio.play("click")
 				delta = d
 				show("cast")
 			end, 16)
@@ -1096,7 +1334,7 @@ local function castView(v, w, h)
 		and (maxTilePick == 0 or #chosenTiles == maxTilePick)
 		and (not needsRef or refTile ~= nil)
 
-	btn(v, 22, h - 74, 150, 50, "뒤로", "quiet", function() show("skills") end, 16)
+	btn(v, 22, h - 74, 150, 50, "뒤로", "quiet", function() Audio.play("click"); show("skills") end, 16)
 	btn(v, 186, h - 74, w - 208, 50, if readyCast then "발동 (롤백 불가)" else "선택 완료 필요", "ability", if readyCast then function()
 		local payload = {}
 		if castMode then
@@ -1109,6 +1347,7 @@ local function castView(v, w, h)
 				if number ~= t.n then payload.number = number else payload.color = color end
 			end
 			show(nil)
+			Audio.play("convert")
 			send("convert", payload)
 		else
 			payload.id = skill
@@ -1120,6 +1359,7 @@ local function castView(v, w, h)
 			payload.number = number
 			payload.delta = delta
 			show(nil)
+			Audio.play("click")
 			send("use", payload)
 		end
 	end else nil, 17)
@@ -1148,15 +1388,15 @@ show = function(which)
 	})[which] or ""
 	text(v, 23, 11, w - 248, 45, title, 23, c.white)
 	dialogTimer = text(v, w - 216, 12, 83, 43, "", 19, c.gold, "center")
-	btn(v, w - 118, 13, 97, 42, "닫기", "secondary", function() show(nil) end, 16)
+	btn(v, w - 118, 13, 97, 42, "닫기", "secondary", function() Audio.play("click"); show(nil) end, 16)
 	box(v, 22, 65, w - 44, 1, c.edge)
 	if which == "help" then
-		local area = K.scroll(v, 19, 77, w - 38, h - 94, #tips * 92, positions, "help")
+		local area = K.scroll(v, 19, 77, w - 38, h - 94, #tips * 84, positions, "help")
 		for i, tip in ipairs(tips) do
-			local y = (i - 1) * 92
-			text(area, 7, y, 150, 82, tip[1], 16, c.accent)
-			text(area, 164, y, w - 230, 82, tip[2], 15, c.sub, nil, "regular", true)
-			box(area, 6, y + 88, w - 64, 1, c.edge)
+			local y = (i - 1) * 84
+			text(area, 7, y, 150, 74, tip[1], 16, c.accent)
+			text(area, 164, y, w - 230, 74, tip[2], 15, c.sub, nil, "regular", true)
+			box(area, 6, y + 80, w - 64, 1, c.edge)
 		end
 	elseif which == "combos" then
 		recipes(v, w, h)
@@ -1174,12 +1414,13 @@ clock = function()
 	if not timer or not s or not s.deadline then return end
 	local nowT = workspace:GetServerTimeNow()
 	local remaining = math.max(0, s.deadline - nowT)
+	local secInt = math.ceil(remaining)
 	local duration = if s.phase == "shop" then C.shopSeconds
 		elseif s.phase == "draft1" or s.phase == "draft2" or s.phase == "round_draft" then C.draftSeconds
 		elseif s.isExtraTurn then C.extraTurnSeconds
 		else C.turnSeconds
-	local caption = math.ceil(remaining) .. "초"
-	local tint = if remaining <= 5 then c.danger elseif remaining <= 9 then c.gold else c.accent
+	local caption = secInt .. "초"
+	local tint = if remaining <= 5 then c.danger elseif remaining <= 10 then c.gold else c.accent
 	timer.Text = caption
 	timer.TextColor3 = tint
 	if roundTimer and s.roundDeadline then
@@ -1191,6 +1432,17 @@ clock = function()
 	end
 	bar.BackgroundColor3 = tint
 	bar.Size = UDim2.fromOffset(math.clamp(remaining / duration, 0, 1) * barWidth, 5)
+
+	-- Countdown tick SFX during final 5 seconds for actionable phases
+	local urgent = myTurn() or ((s.phase == "draft1" or s.phase == "draft2" or s.phase == "round_draft" or s.phase == "shop") and me and not me.ready)
+	if urgent and secInt >= 1 and secInt <= 5 then
+		if lastCountdownSec ~= secInt then
+			lastCountdownSec = secInt
+			Audio.play("countdown")
+		end
+	else
+		lastCountdownSec = nil
+	end
 end
 
 render = function()
@@ -1205,7 +1457,8 @@ render = function()
 	if s.phase == "lobby" then
 		lobby()
 	elseif s.phase == "turn" then
-		layout.tableTop = scores()
+		local afterScores = scores()
+		layout.tableTop = augmentStrip(afterScores)
 		redrawBoard()
 	else
 		market()
@@ -1234,6 +1487,7 @@ backdrop:GetPropertyChangedSignal("AbsoluteSize"):Connect(measure)
 remote.OnClientEvent:Connect(function(update)
 	local newStage = not s or s.session ~= update.session or s.rev ~= update.rev or s.phase ~= update.phase
 	local actionDone = newStage or s.turnId ~= update.turnId
+	local prevTurn = myTurn()
 	s = update
 	me = s.players[s.seat]
 	owned, activeCombos, tiles = {}, {}, {}
@@ -1241,14 +1495,16 @@ remote.OnClientEvent:Connect(function(update)
 	for _, cid in ipairs(if me then me.combos or {} else {}) do activeCombos[cid] = true end
 	for _, t in ipairs(s.visible or {}) do tiles[t.id] = t end
 
-	if s.events then
-		for _, ev in ipairs(s.events) do
-			if ev.seq and ev.seq > lastEventSeq then
-				lastEventSeq = ev.seq
-				pushToast(ev)
-			end
+	-- BGM crossfade with match-point intensity check
+	local isMatchPoint = false
+	for _, p in ipairs(s.players or {}) do
+		if (p.vp or 0) >= targetVP() - 1 and targetVP() >= 2 then
+			isMatchPoint = true
+			break
 		end
 	end
+	Audio.setPhase(s.phase, isMatchPoint)
+
 	if newStage then
 		if modal ~= "help" and modal ~= "combos" then modal = nil end
 		positions = {}
@@ -1258,23 +1514,35 @@ remote.OnClientEvent:Connect(function(update)
 		clearDraft()
 	end
 	if s.error then
+		Audio.play("error")
 		note = s.error
 	end
+
 	render()
+
+	-- Trigger turn start chime when turn passes to us
+	local nowMyTurn = myTurn()
+	if nowMyTurn and (not prevTurn or actionDone) and not wasMyTurn then
+		Audio.play("turnStart")
+	end
+	wasMyTurn = nowMyTurn
+
+	-- Dispatch staggered augment/collab/attack VFX & SFX AFTER scoreRects/chipRefs are rendered!
+	processEvents(s.events)
 end)
 
 Input.InputBegan:Connect(function(input, processed)
 	if processed or not s or Input:GetFocusedTextBox() then return end
 	local key = input.KeyCode
 	if key == Enum.KeyCode.Escape then
-		if modal then show(nil)
+		if modal then Audio.play("click"); show(nil)
 		elseif myTurn() then selected = {}; refresh() end
 	elseif myTurn() and not modal then
 		if key == Enum.KeyCode.H then hint()
 		elseif key == Enum.KeyCode.Z then undo()
 		elseif key == Enum.KeyCode.G then move(0)
 		elseif key == Enum.KeyCode.R then move(-1)
-		elseif key == Enum.KeyCode.A then show("skills")
+		elseif key == Enum.KeyCode.A then Audio.play("click"); show("skills")
 		elseif key == Enum.KeyCode.Return then submit() end
 	end
 end)

@@ -145,7 +145,7 @@ function ShopService.startDraft1(m, now)
 			end
 		end
 	end
-	MatchState.logHistory(m, "첫 번째 무료 증강 선택 (8초)")
+	MatchState.logHistory(m, "첫 번째 무료 증강 선택 (" .. C.draftSeconds .. "초)")
 end
 
 local function findDraft2Partners(C, p, firstId, preferredTier)
@@ -222,7 +222,7 @@ function ShopService.startRoundDraft(m, now)
 			table.insert(p.offer, { id = id, cost = 0, free = true, tier = C.byId[id].tier })
 		end
 	end
-	MatchState.logHistory(m, "판 종료 무료 증강 선택 (8초)")
+	MatchState.logHistory(m, "판 종료 무료 증강 선택 (" .. C.draftSeconds .. "초)")
 end
 
 function ShopService.quotePrice(m, p, augDef)
@@ -323,7 +323,7 @@ function ShopService.startShop(m, now)
 		end
 		rollShopSlots(m, p)
 	end
-	MatchState.logHistory(m, "상점 오픈 (10초)")
+	MatchState.logHistory(m, "상점 오픈 (" .. C.shopSeconds .. "초)")
 end
 
 local function recordSpend(m, p, spent)

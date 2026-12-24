@@ -80,10 +80,12 @@ local function settleRound(m, forcedWinnerSeat, reason, now)
 		m.winner = matchWinner
 		m.deadline = now + m.C.overSeconds
 		m.revision += 1
+		MatchState.addEvent(m, "match_win", { seat = matchWinner, text = "최종 우승!" })
 		MatchState.logHistory(m, string.format("매치 종료! 최종 우승: %d번", matchWinner))
 		return
 	end
 
+	MatchState.addEvent(m, "round_win", { seat = winSeat, text = "판 " .. m.round .. " 승리! +1승점" })
 	EffectQueue.onNonFinalRoundEnd(m, ranked)
 	ShopService.startRoundDraft(m, now)
 end
@@ -415,7 +417,7 @@ function TurnTransaction.tick(m, now)
 	elseif m.phase == "turn" then
 		if now >= m.roundDeadline then
 			m.stats.roundTimeouts += 1
-			settleRound(m, nil, "판 제한 180초 종료", now)
+			settleRound(m, nil, "판 제한 " .. m.C.roundSeconds .. "초 종료", now)
 			return true
 		end
 		local p = m.players[m.active]

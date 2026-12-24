@@ -41,6 +41,7 @@ function AttackResolver.resolve(m, attackerSeat, targetSeat, rawAmount, opts)
 			amount += 1
 			MatchState.recordUsed(attacker, "A002")
 			if m.round == 1 then attacker.stats.round1Triggers += 1 end
+			MatchState.emitAugment(m, "effect", "A002", { seat = attackerSeat, text = "선두 공격 +1" })
 		end
 	end
 
@@ -59,7 +60,7 @@ function AttackResolver.resolve(m, attackerSeat, targetSeat, rawAmount, opts)
 	-- 2) C034 신성한 방벽: nullifies the 2nd attack of a round once per round (BEFORE A041/A047).
 	if attempt == 2 and MatchState.hasCollab(target, "C034") and (target.roundUses.C034 or 0) < 1 then
 		MatchState.recordUsed(target, "C034")
-		MatchState.addEvent(m, "block", { seat = targetSeat, source = "C034", text = "신성한 방벽!" })
+		MatchState.emitAugment(m, "block", "C034", { seat = targetSeat, text = "신성한 방벽!" })
 		return 0
 	end
 
@@ -69,7 +70,7 @@ function AttackResolver.resolve(m, attackerSeat, targetSeat, rawAmount, opts)
 		if (target.roundUses.A041 or 0) < maxShield then
 			MatchState.recordUsed(target, "A041")
 			if m.round == 1 then target.stats.round1Triggers += 1 end
-			MatchState.addEvent(m, "block", { seat = targetSeat, source = "A041", text = "보호막!" })
+			MatchState.emitAugment(m, "block", "A041", { seat = targetSeat, text = "보호막!" })
 			return 0
 		end
 	end
@@ -77,7 +78,7 @@ function AttackResolver.resolve(m, attackerSeat, targetSeat, rawAmount, opts)
 		if (target.roundUses.A047 or 0) < 2 then
 			MatchState.recordUsed(target, "A047")
 			if m.round == 1 then target.stats.round1Triggers += 1 end
-			MatchState.addEvent(m, "block", { seat = targetSeat, source = "A047", text = "절대 방패!" })
+			MatchState.emitAugment(m, "block", "A047", { seat = targetSeat, text = "절대 방패!" })
 			return 0
 		end
 	end
@@ -89,7 +90,7 @@ function AttackResolver.resolve(m, attackerSeat, targetSeat, rawAmount, opts)
 			MatchState.recordUsed(target, "A050")
 			if m.round == 1 then target.stats.round1Triggers += 1 end
 			local back = amount * 2 + reflectBonus
-			MatchState.addEvent(m, "reflect", { seat = targetSeat, to = attackerSeat, source = "A050", amount = back, text = "신의 거울 반사 +" .. back })
+			MatchState.emitAugment(m, "reflect", "A050", { seat = targetSeat, to = attackerSeat, amount = back, text = "신의 거울 반사 +" .. back })
 			AttackResolver.resolve(m, targetSeat, attackerSeat, back, {
 				sourceId = "A050",
 				isDerived = true,
@@ -103,7 +104,7 @@ function AttackResolver.resolve(m, attackerSeat, targetSeat, rawAmount, opts)
 				MatchState.recordUsed(target, "A043")
 				if m.round == 1 then target.stats.round1Triggers += 1 end
 				local back = amount + reflectBonus
-				MatchState.addEvent(m, "reflect", { seat = targetSeat, to = attackerSeat, source = "A043", amount = back, text = "반사 거울 +" .. back })
+				MatchState.emitAugment(m, "reflect", "A043", { seat = targetSeat, to = attackerSeat, amount = back, text = "반사 거울 +" .. back })
 				AttackResolver.resolve(m, targetSeat, attackerSeat, back, {
 					sourceId = "A043",
 					isDerived = true,
@@ -116,11 +117,13 @@ function AttackResolver.resolve(m, attackerSeat, targetSeat, rawAmount, opts)
 	-- 5) A042 철벽: -1 tile.
 	if MatchState.hasAugment(target, "A042") then
 		amount = math.max(0, amount - 1)
+		MatchState.emitAugment(m, "block", "A042", { seat = targetSeat, text = "피해 -1" })
 	end
 
 	-- 6) A049 불굴: hand 1~3 tiles -> ceil(amount / 2).
 	if MatchState.hasAugment(target, "A049") and #target.hand >= 1 and #target.hand <= 3 then
 		amount = math.ceil(amount / 2)
+		MatchState.emitAugment(m, "block", "A049", { seat = targetSeat, text = "절반 감소" })
 	end
 
 	-- 7) Round cap (6 normal, 8 if transcendent attack involved) & pile limit.

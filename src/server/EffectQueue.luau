@@ -133,6 +133,7 @@ function EffectQueue.onRoundStart(m)
 		if MatchState.hasAugment(p, "A079") then
 			p.nextTurnHalfConvert += 2
 			markR1(m, p)
+			MatchState.emitAugment(m, "convert", "A079", { seat = p.seat, text = "반자유 변환권 +2 예약" })
 		end
 	end
 
@@ -999,6 +1000,7 @@ function EffectQueue.onBaseTurnZeroPlace(m, seat)
 	if MatchState.hasAugment(p, "A056") then
 		p.savedTime = math.min(4, p.savedTime + 2)
 		markR1(m, p)
+		MatchState.emitAugment(m, "effect", "A056", { seat = seat, text = "다음 턴 +" .. p.savedTime .. "초" })
 	end
 	-- Base turn gold (+1G for draw/pass).
 	gainGold(m, p, 1, "base")

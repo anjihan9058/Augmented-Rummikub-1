@@ -171,6 +171,7 @@ function MatchState.addGold(m, p, amount)
 end
 
 function MatchState.recomputeCombos(m, p)
+	local prev = p.combos or {}
 	local activeMap, ids, names = m.C.comboList(p.owned)
 	p.combos = activeMap
 	p.comboNames = names
@@ -178,11 +179,20 @@ function MatchState.recomputeCombos(m, p)
 	if m.round <= 2 and #ids > 0 then
 		p.stats.collabRound2 = true
 	end
+	for _, cid in ipairs(ids) do
+		if not prev[cid] then
+			local cdef = m.C.comboById[cid]
+			MatchState.emitAugment(m, "collab_unlock", cid, {
+				seat = p.seat,
+				text = (if cdef then cdef.name else cid) .. " 콜라보 완성!",
+			})
+		end
+	end
 	-- C039 immediate match-once reward: +8G
 	if activeMap.C039 and not p.matchCounts.instant_C039 then
 		p.matchCounts.instant_C039 = 1
 		MatchState.addGold(m, p, 8)
-		MatchState.addEvent(m, "gold", { seat = p.seat, source = "C039", amount = 8, text = "신들의 경매장 +8G" })
+		MatchState.emitAugment(m, "gold", "C039", { seat = p.seat, amount = 8, text = "신들의 경매장 +8G" })
 	end
 end
 
@@ -275,15 +285,50 @@ function MatchState.soleLowestSeat(m)
 	return if tied then nil else holder
 end
 
+local function enrichEvent(m, ev, sourceId)
+	if not sourceId or not m.C then
+		return
+	end
+	local aug = m.C.byId and m.C.byId[sourceId]
+	local combo = m.C.comboById and m.C.comboById[sourceId]
+	if aug then
+		ev.source = sourceId
+		ev.name = ev.name or aug.name
+		ev.tier = ev.tier or aug.tier
+		ev.category = ev.category or aug.category
+		ev.isCollab = false
+		if ev.text and not string.find(ev.text, aug.name, 1, true) then
+			ev.text = aug.name .. " · " .. ev.text
+		end
+	elseif combo then
+		ev.source = sourceId
+		ev.name = ev.name or combo.name
+		ev.tier = ev.tier or (combo.tier + 1)
+		ev.category = ev.category or "combo"
+		ev.isCollab = true
+		if ev.text and not string.find(ev.text, combo.name, 1, true) then
+			ev.text = combo.name .. " · " .. ev.text
+		end
+	end
+end
+
 function MatchState.addEvent(m, kind, payload)
 	m.eventSeq += 1
 	local ev = payload or {}
 	ev.seq = m.eventSeq
 	ev.kind = kind
+	enrichEvent(m, ev, ev.source)
 	table.insert(m.events, ev)
-	while #m.events > 24 do
+	while #m.events > 36 do
 		table.remove(m.events, 1)
 	end
+end
+
+function MatchState.emitAugment(m, kind, sourceId, payload)
+	local ev = payload or {}
+	ev.source = sourceId
+	enrichEvent(m, ev, sourceId)
+	MatchState.addEvent(m, kind, ev)
 end
 
 function MatchState.logHistory(m, text)

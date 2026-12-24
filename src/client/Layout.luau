@@ -1,5 +1,6 @@
 -- Logical sizes use the player's safe area. Landscape opens a side rail, portrait stacks it.
 local Layout = {}
+
 function Layout.screen(w, h)
 	w, h = math.max(w, 1), math.max(h, 1)
 	local ratio = w / h
@@ -20,13 +21,19 @@ function Layout.screen(w, h)
 	}
 end
 
+local function groupIds(group)
+	return if type(group) == "table" and group.ids then group.ids else group
+end
+
 -- Pack complete melds left to right. A 13-tile run never crosses a line.
 function Layout.pack(groups, width, preferred)
 	local x, y, rowHeight = 0, 0, 0
 	local result = {}
 	for index, group in ipairs(groups) do
-		local step = math.min(preferred, math.floor((width - 62) / #group))
-		local w = step * #group + 62
+		local ids = groupIds(group)
+		local len = math.max(1, #ids)
+		local step = math.min(preferred, math.floor((width - 62) / len))
+		local w = step * len + 62
 		local h = math.ceil((step - 4) * 1.22) + 16
 		if x + w > width and x > 0 then
 			y += rowHeight + 10
@@ -48,11 +55,13 @@ function Layout.order(hand, placed, tiles, byNumber)
 	end
 	table.sort(result, function(a, b)
 		local x, y = tiles[a], tiles[b]
-		if x.n == 0 or y.n == 0 then
-			if x.n == y.n then
+		local xj = x.joker == true or x.n == 0
+		local yj = y.joker == true or y.n == 0
+		if xj or yj then
+			if xj == yj then
 				return a < b
 			end
-			return y.n == 0
+			return yj
 		end
 		if byNumber and x.n ~= y.n then
 			return x.n < y.n
@@ -68,45 +77,56 @@ function Layout.order(hand, placed, tiles, byNumber)
 	return result
 end
 
--- A submitted special run remains legal when a player without its ability leaves it alone.
 local function key(group)
-	local ids = table.clone(group)
+	local ids = table.clone(groupIds(group))
 	table.sort(ids)
 	return table.concat(ids, ",")
 end
-function Layout.check(old, draft, hand, tiles, owned, blocked, rules)
+
+-- v3.0 draft board check with structured groups, joker bindings, and special meld rules.
+function Layout.check(old, draft, hand, tiles, owned, activeCombos, specialRem, seat, rules)
 	local original, private, placed, states = {}, {}, {}, {}
-	for _, group in ipairs(old) do
-		original[key(group)] = true
+	local handSet = {}
+	for _, group in ipairs(old or {}) do
+		original[key(group)] = group
 	end
-	for _, id in ipairs(hand) do
+	for _, id in ipairs(hand or {}) do
 		private[id] = true
+		handSet[id] = true
 	end
 	local new = 0
-	for index, group in ipairs(draft) do
-		local hasNew, denied = false, false
-		for _, id in ipairs(group) do
+	for index, group in ipairs(draft or {}) do
+		local ids = groupIds(group)
+		local hasNew = false
+		for _, id in ipairs(ids) do
 			placed[id] = true
 			if private[id] then
 				new += 1
 				hasNew = true
-				if tiles[id].c == blocked then
-					denied = true
-				end
 			end
 		end
-		local ok = original[key(group)] or rules.classify(group, tiles, owned)
-		states[index] = if denied or not ok then "error" elseif hasNew then "new" else "base"
+		local og = original[key(group)]
+		local ok = false
+		if og and og.ruleId then
+			ok = true
+		elseif group.ruleId then
+			ok = rules.ownsRule(group.ruleId, owned, activeCombos)
+				and rules.checkSpecial(group.ruleId, ids, group.jokers, tiles) ~= nil
+		else
+			ok = rules.checkNormal(ids, group.jokers, tiles) ~= nil
+		end
+		states[index] = if not ok then "error" elseif hasNew then "new" else "base"
 	end
-	local valid, err = rules.validate(old, hand, tiles, draft, owned, blocked)
-	return { placed = placed, states = states, private = private, count = new, valid = valid ~= nil, error = err }
+	local res, err = rules.validate(old or {}, handSet, handSet, tiles, draft or {}, owned or {}, activeCombos or {}, specialRem or {}, seat or 1)
+	return { placed = placed, states = states, private = private, count = new, valid = res ~= nil, error = err, res = res }
 end
 
 function Layout.recipes(recipes, owned, interested)
 	local items = {}
 	for i, recipe in ipairs(recipes) do
+		local reqs = recipe.requiredIds or recipe.needs
 		local have, match = 0, false
-		for _, id in ipairs(recipe.needs) do
+		for _, id in ipairs(reqs) do
 			if owned[id] then
 				have += 1
 			end
@@ -115,7 +135,7 @@ function Layout.recipes(recipes, owned, interested)
 			end
 		end
 		if match or not interested then
-			table.insert(items, { recipe = recipe, have = have, left = #recipe.needs - have, index = i })
+			table.insert(items, { recipe = recipe, have = have, left = #reqs - have, index = i })
 		end
 	end
 	table.sort(items, function(a, b)
@@ -129,4 +149,5 @@ function Layout.recipes(recipes, owned, interested)
 	end)
 	return items
 end
+
 return Layout

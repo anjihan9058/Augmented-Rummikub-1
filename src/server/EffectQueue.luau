@@ -389,6 +389,7 @@ function EffectQueue.executeManualAbility(m, seat, action, now)
 		local roll = MatchState.rand(m, 6)
 		if roll == 1 and MatchState.hasCollab(p, "C015") then
 			roll = MatchState.rand(m, 6) -- forced single reroll
+			MatchState.emitAugment(m, "luck", "C015", { seat = seat, text = "눈 1 재굴림 → " .. tostring(roll) })
 		end
 		if roll == 1 then
 			-- Draw 1 normal tile if available.
@@ -422,6 +423,7 @@ function EffectQueue.executeManualAbility(m, seat, action, now)
 		if not win and MatchState.hasCollab(p, "C027") and (p.roundUses.C027 or 0) < 1 then
 			MatchState.recordUsed(p, "C027")
 			win = MatchState.rand(m, 100) <= chance
+			MatchState.emitAugment(m, "luck", "C027", { seat = seat, text = "실패 재판정! → " .. (if win then "성공" else "실패") })
 		end
 		if win then
 			jokerize(m, p, 2, "A064")
@@ -431,6 +433,7 @@ function EffectQueue.executeManualAbility(m, seat, action, now)
 			penaltySelfDraw(m, p, 2, "A064")
 			if MatchState.hasAugment(p, "A066") then
 				p.gamblerBonus = math.min(20, p.gamblerBonus + 10)
+				MatchState.emitAugment(m, "luck", "A066", { seat = seat, text = "다음 확률 +" .. p.gamblerBonus .. "%p" })
 			end
 		end
 	elseif id == "A065" then
@@ -452,6 +455,7 @@ function EffectQueue.executeManualAbility(m, seat, action, now)
 			penaltySelfDraw(m, p, 3, "A069")
 			if MatchState.hasAugment(p, "A066") then
 				p.gamblerBonus = math.min(20, p.gamblerBonus + 10)
+				MatchState.emitAugment(m, "luck", "A066", { seat = seat, text = "다음 확률 +" .. p.gamblerBonus .. "%p" })
 			end
 		end
 	elseif id == "A070" then
@@ -613,6 +617,9 @@ function EffectQueue.onCommit(m, seat, stats, isExtraTurn)
 				p.roundUses[rid] = (p.roundUses[rid] or 0) + cnt
 			end
 		end
+	end
+	for _, rid in ipairs(stats.newSpecialRules or {}) do
+		MatchState.emitAugment(m, "rulebreak", rid, { seat = seat, text = "특수 조합 규칙 발동!" })
 	end
 
 	-- 3) Freeze collab overrides for this commit event.
@@ -1027,6 +1034,7 @@ function EffectQueue.onNonFinalRoundEnd(m, results)
 		end
 		if MatchState.hasAugment(p, "A032") and rankIdx == #results then
 			p.nextRoundBonusJoker += 1
+			MatchState.emitAugment(m, "joker", "A032", { seat = r.seat, count = 1, text = "다음 판 시작 조커 +1 예약" })
 		end
 		if MatchState.hasAugment(p, "A035") and p.wasLastPrevRound and rankIdx == 1 then
 			rowGold += gainGold(m, p, 6, "A035")
@@ -1041,12 +1049,14 @@ function EffectQueue.onNonFinalRoundEnd(m, results)
 		if MatchState.hasAugment(p, "A038") and p.startedSoleLast and rankIdx == 1 and not p.matchCounts.A038_paid then
 			p.matchCounts.A038_paid = 1
 			p.pendingFreePrism += 1
+			MatchState.emitAugment(m, "free", "A038", { seat = r.seat, text = "다음 상점 무료 프리즘 예약" })
 		end
 		if MatchState.hasAugment(p, "A039") and p.lateBloomerRounds ~= nil and not p.matchCounts.A039_paid then
 			p.lateBloomerRounds += 1
 			if p.lateBloomerRounds >= 2 then
 				p.matchCounts.A039_paid = 1
 				p.pendingFreePrism += 1
+				MatchState.emitAugment(m, "free", "A039", { seat = r.seat, text = "다음 상점 무료 프리즘 예약" })
 			end
 		end
 		if MatchState.hasAugment(p, "A091") and rankIdx == 2 then

@@ -45,11 +45,23 @@ function AttackResolver.resolve(m, attackerSeat, targetSeat, rawAmount, opts)
 		end
 	end
 
+	local function emitAttackTrigger()
+		if not isDerived and opts.sourceId then
+			MatchState.emitAugment(m, "trigger", opts.sourceId, {
+				seat = attackerSeat,
+				to = targetSeat,
+				amount = rawAmount,
+				text = "공격 발동! (+" .. tostring(rawAmount) .. "장 시도)",
+			})
+		end
+	end
+
 	-- 1) Focus-fire limit per round cycle: 1st normal, 2nd ceil(n/2), 3rd+ immune.
 	-- Blocked attempts STILL increment the attempt counter!
 	target.attackAttemptsInCycle += 1
 	local attempt = target.attackAttemptsInCycle
 	if attempt >= 3 then
+		emitAttackTrigger()
 		MatchState.addEvent(m, "block", { seat = targetSeat, source = "focus", text = "집중 공격 면역!" })
 		return 0
 	end
@@ -60,17 +72,25 @@ function AttackResolver.resolve(m, attackerSeat, targetSeat, rawAmount, opts)
 	-- 2) C034 신성한 방벽: nullifies the 2nd attack of a round once per round (BEFORE A041/A047).
 	if attempt == 2 and MatchState.hasCollab(target, "C034") and (target.roundUses.C034 or 0) < 1 then
 		MatchState.recordUsed(target, "C034")
+		emitAttackTrigger()
 		MatchState.emitAugment(m, "block", "C034", { seat = targetSeat, text = "신성한 방벽!" })
 		return 0
 	end
 
 	-- 3) A041 보호막 & A047 절대 방패 (ID order: A041 before A047).
 	if MatchState.hasAugment(target, "A041") then
-		local maxShield = 1 + (if MatchState.hasCollab(target, "C012") then 1 else 0)
-		if (target.roundUses.A041 or 0) < maxShield then
+		local hasC012 = MatchState.hasCollab(target, "C012")
+		local maxShield = 1 + (if hasC012 then 1 else 0)
+		local used = target.roundUses.A041 or 0
+		if used < maxShield then
 			MatchState.recordUsed(target, "A041")
 			if m.round == 1 then target.stats.round1Triggers += 1 end
-			MatchState.emitAugment(m, "block", "A041", { seat = targetSeat, text = "보호막!" })
+			emitAttackTrigger()
+			if used >= 1 and hasC012 then
+				MatchState.emitAugment(m, "block", "C012", { seat = targetSeat, text = "철벽 요새 추가 방어!" })
+			else
+				MatchState.emitAugment(m, "block", "A041", { seat = targetSeat, text = "보호막!" })
+			end
 			return 0
 		end
 	end
@@ -78,6 +98,7 @@ function AttackResolver.resolve(m, attackerSeat, targetSeat, rawAmount, opts)
 		if (target.roundUses.A047 or 0) < 2 then
 			MatchState.recordUsed(target, "A047")
 			if m.round == 1 then target.stats.round1Triggers += 1 end
+			emitAttackTrigger()
 			MatchState.emitAugment(m, "block", "A047", { seat = targetSeat, text = "절대 방패!" })
 			return 0
 		end
@@ -85,11 +106,16 @@ function AttackResolver.resolve(m, attackerSeat, targetSeat, rawAmount, opts)
 
 	-- 4) Reflect (A050 신의 거울 BEFORE A043 반사 거울). Derived attacks cannot reflect.
 	if not isDerived and amount > 0 then
-		local reflectBonus = if MatchState.hasCollab(target, "C013") then 1 else 0
+		local hasC013 = MatchState.hasCollab(target, "C013")
+		local reflectBonus = if hasC013 then 1 else 0
 		if MatchState.hasAugment(target, "A050") and (target.roundUses.A050 or 0) < 1 then
 			MatchState.recordUsed(target, "A050")
 			if m.round == 1 then target.stats.round1Triggers += 1 end
 			local back = amount * 2 + reflectBonus
+			emitAttackTrigger()
+			if hasC013 then
+				MatchState.emitAugment(m, "effect", "C013", { seat = targetSeat, text = "역반격 +1장 추가!" })
+			end
 			MatchState.emitAugment(m, "reflect", "A050", { seat = targetSeat, to = attackerSeat, amount = back, text = "신의 거울 반사 +" .. back })
 			AttackResolver.resolve(m, targetSeat, attackerSeat, back, {
 				sourceId = "A050",
@@ -99,12 +125,22 @@ function AttackResolver.resolve(m, attackerSeat, targetSeat, rawAmount, opts)
 			return 0
 		end
 		if MatchState.hasAugment(target, "A043") then
-			local maxRef = 1 + (if MatchState.hasCollab(target, "C025") then 1 else 0)
-			if (target.roundUses.A043 or 0) < maxRef then
+			local hasC025 = MatchState.hasCollab(target, "C025")
+			local maxRef = 1 + (if hasC025 then 1 else 0)
+			local usedRef = target.roundUses.A043 or 0
+			if usedRef < maxRef then
 				MatchState.recordUsed(target, "A043")
 				if m.round == 1 then target.stats.round1Triggers += 1 end
 				local back = amount + reflectBonus
-				MatchState.emitAugment(m, "reflect", "A043", { seat = targetSeat, to = attackerSeat, amount = back, text = "반사 거울 +" .. back })
+				emitAttackTrigger()
+				if hasC013 then
+					MatchState.emitAugment(m, "effect", "C013", { seat = targetSeat, text = "역반격 +1장 추가!" })
+				end
+				if usedRef >= 1 and hasC025 then
+					MatchState.emitAugment(m, "reflect", "C025", { seat = targetSeat, to = attackerSeat, amount = back, text = "절대 반사 +" .. back })
+				else
+					MatchState.emitAugment(m, "reflect", "A043", { seat = targetSeat, to = attackerSeat, amount = back, text = "반사 거울 +" .. back })
+				end
 				AttackResolver.resolve(m, targetSeat, attackerSeat, back, {
 					sourceId = "A043",
 					isDerived = true,

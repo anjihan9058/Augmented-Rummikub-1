@@ -62,6 +62,12 @@ flashOverlay.BackgroundTransparency = 1
 flashOverlay.ZIndex = 29
 flashOverlay.Active = false
 
+-- Unscaled non-blocking drag ghost & drop highlight overlay matching screen coordinates.
+local dragLayer = box(gui, 0, 0, 1, 1, nil)
+dragLayer.Size = UDim2.fromScale(1, 1)
+dragLayer.ZIndex = 45
+dragLayer.Active = false
+
 local s, me, tiles, owned, activeCombos
 local layout, W, H, P, port, compact
 local page, turnBody, popup
@@ -82,6 +88,12 @@ local lastCountdownSec = nil
 local wasMyTurn = false
 local scoreRects = {}
 local chipRefs = {}
+local recentTriggered = {}
+local tableRect = nil
+local feltBox, rackBox = nil, nil
+local groupRects = {}
+local pressState = nil
+local currentCheck = nil
 
 local COLOR_SHORT = { "빨", "파", "검", "주" }
 
@@ -258,53 +270,77 @@ local function normalizeGroup(ids, preferRule, preferJokers, prevOwner)
 	return { ids = ids, jokers = preferJokers, ruleId = nil, owner = nil }
 end
 
-local function move(dest)
-	if not canPlan() then return end
-	if not next(selected) then
+local function clearDragVisuals(ps)
+	local targetPs = ps or pressState
+	if targetPs then
+		if targetPs.ghost and targetPs.ghost.Parent then targetPs.ghost:Destroy() end
+		if targetPs.dropHighlight and targetPs.dropHighlight.Parent then targetPs.dropHighlight:Destroy() end
+		if targetPs.dropPill and targetPs.dropPill.Parent then targetPs.dropPill:Destroy() end
+	end
+end
+
+local function cancelDrag()
+	clearDragVisuals(pressState)
+	pressState = nil
+end
+
+local function moveIds(idsToMove, dest, insertIdx, successMsg)
+	if not canPlan() then return false end
+	if not idsToMove or #idsToMove == 0 then
 		Audio.play("error")
 		refresh("먼저 옮길 타일을 선택하세요.")
-		return
+		return false
 	end
 	local handSet = {}
 	for _, hid in ipairs(s.hand or {}) do
 		handSet[hid] = true
 	end
-	local moved = {}
-	for id in pairs(selected) do
-		if dest == -1 and not handSet[id] then
-			Audio.play("error")
-			refresh("내 손패 타일만 돌릴 수 있어요. (조커는 손패로 회수 불가)")
-			return
+	local moveSet, moved = {}, {}
+	for _, id in ipairs(idsToMove) do
+		if not moveSet[id] then
+			if dest == -1 and not handSet[id] then
+				Audio.play("error")
+				refresh("내 손패 타일만 돌릴 수 있어요. (조커는 손패로 회수 불가)")
+				return false
+			end
+			moveSet[id] = true
+			table.insert(moved, id)
 		end
-		table.insert(moved, id)
 	end
 	local destGroup = if dest > 0 then draft[dest] else nil
 	local size = #moved
 	if destGroup then
 		for _, id in ipairs(destGroup.ids) do
-			if not selected[id] then
+			if not moveSet[id] then
 				size += 1
 			end
 		end
 	end
-	if dest >= 0 and size > 13 then
+	if dest > 0 and size > 13 then
 		Audio.play("error")
 		refresh("한 조합은 최대 13개예요.")
-		return
+		return false
 	end
-	table.sort(moved)
 	remember()
 	hasLocalDraft = true
+	local adjustedInsert = insertIdx
 	for idx = #draft, 1, -1 do
 		local g = draft[idx]
 		local kept = {}
 		local changed = false
-		for _, id in ipairs(g.ids) do
-			if selected[id] then
+		local removedBefore = 0
+		for pos, id in ipairs(g.ids) do
+			if moveSet[id] then
 				changed = true
+				if idx == dest and adjustedInsert and pos < adjustedInsert then
+					removedBefore += 1
+				end
 			else
 				table.insert(kept, id)
 			end
+		end
+		if idx == dest and adjustedInsert then
+			adjustedInsert -= removedBefore
 		end
 		if #kept == 0 then
 			table.remove(draft, idx)
@@ -319,14 +355,306 @@ local function move(dest)
 	elseif dest > 0 and draft[dest] then
 		local g = draft[dest]
 		local merged = table.clone(g.ids)
-		for _, id in ipairs(moved) do
-			table.insert(merged, id)
+		local at = if adjustedInsert then math.clamp(adjustedInsert, 1, #merged + 1) else (#merged + 1)
+		for i, id in ipairs(moved) do
+			table.insert(merged, at + i - 1, id)
 		end
 		draft[dest] = normalizeGroup(merged, g.ruleId, g.jokers, g.owner)
 	end
 	selected = {}
 	Audio.play("tilePlace")
-	refresh()
+	refresh(successMsg or "")
+	return true
+end
+
+local function move(dest)
+	local list = {}
+	for id in pairs(selected) do
+		table.insert(list, id)
+	end
+	table.sort(list)
+	return moveIds(list, dest)
+end
+
+local function splitOrPeel()
+	if not canPlan() then return end
+	local selList = {}
+	for id in pairs(selected) do table.insert(selList, id) end
+	table.sort(selList)
+	if #selList == 0 then
+		Audio.play("error")
+		refresh("떼어내거나 쪼갤 타일을 먼저 선택하세요.")
+		return
+	end
+	if #selList == 1 then
+		local tid = selList[1]
+		for idx, g in ipairs(draft) do
+			local posIdx = table.find(g.ids, tid)
+			if posIdx then
+				if #g.ids >= 4 and posIdx >= 2 and posIdx <= #g.ids - 1 then
+					local leftIds, rightIds = {}, {}
+					for j = 1, posIdx - 1 do table.insert(leftIds, g.ids[j]) end
+					for j = posIdx, #g.ids do table.insert(rightIds, g.ids[j]) end
+					remember()
+					hasLocalDraft = true
+					draft[idx] = normalizeGroup(leftIds, g.ruleId, g.jokers, g.owner)
+					table.insert(draft, idx + 1, normalizeGroup(rightIds, g.ruleId, g.jokers, g.owner))
+					selected = {}
+					Audio.play("tilePlace")
+					refresh("조합을 두 묶음으로 쪼갰어요!")
+					return
+				elseif #g.ids == 1 then
+					refresh("이미 1장짜리 묶음이에요. 다른 조합으로 드래그하세요.")
+					return
+				end
+				break
+			end
+		end
+	end
+	-- Check if selection is already an exact single existing group
+	for _, g in ipairs(draft) do
+		if #g.ids == #selList then
+			local allSame = true
+			for _, id in ipairs(g.ids) do
+				if not selected[id] then allSame = false; break end
+			end
+			if allSame then
+				refresh("이미 따로 떼어져 있어요. 다른 조합으로 드래그하세요.")
+				return
+			end
+		end
+	end
+	moveIds(selList, 0, nil, "타일을 따로 떼어놓았어요! (드래그해서 붙이기)")
+end
+
+local function quickActionRightClick(id, groupIdx)
+	if not canPlan() then return end
+	if groupIdx == 0 then
+		-- Hand tile: smart quick-attach to first valid table group extension, else drop onto felt
+		for idx, g in ipairs(draft) do
+			if #g.ids < 13 then
+				local merged = table.clone(g.ids)
+				table.insert(merged, id)
+				if Rules.inferBinding(merged, tiles, owned, activeCombos, g.ruleId, g.jokers) then
+					moveIds({ id }, idx, nil, "조합에 바로 붙였어요!")
+					return
+				end
+			end
+		end
+		moveIds({ id }, 0, nil, "테이블에 내려놓았어요 (드래그해 붙이기)")
+	else
+		local handSet = {}
+		for _, hid in ipairs(s.hand or {}) do handSet[hid] = true end
+		if handSet[id] then
+			moveIds({ id }, -1, nil, "손패로 되돌렸어요")
+		elseif draft[groupIdx] and #draft[groupIdx].ids >= 2 then
+			moveIds({ id }, 0, nil, "타일을 떼어놓았어요")
+		else
+			Audio.play("error")
+			refresh("이미 1장짜리 묶음이에요.")
+		end
+	end
+end
+
+local function insideGui(guiObj, screenPos, pad)
+	if not guiObj or not guiObj.Parent then return false end
+	local p = pad or 0
+	local ap, as = guiObj.AbsolutePosition, guiObj.AbsoluteSize
+	return screenPos.X >= ap.X - p and screenPos.X <= ap.X + as.X + p
+		and screenPos.Y >= ap.Y - p and screenPos.Y <= ap.Y + as.Y + p
+end
+
+local function allInHand(ids)
+	local handSet = {}
+	for _, hid in ipairs(s.hand or {}) do handSet[hid] = true end
+	for _, id in ipairs(ids) do
+		if not handSet[id] then return false end
+	end
+	return true
+end
+
+local function hitTestDrop(screenPos, ps)
+	if insideGui(rackBox, screenPos, 6) then
+		return { kind = "rack", allowed = allInHand(ps.ids) }
+	end
+	for _, gr in ipairs(groupRects) do
+		if not (ps.isGroup and gr.idx == ps.sourceGroupIdx) and insideGui(gr.frame, screenPos, 8) then
+			local insertIdx = #gr.tileFrames + 1
+			for j, tf in ipairs(gr.tileFrames) do
+				if tf.frame and tf.frame.Parent then
+					local midX = tf.frame.AbsolutePosition.X + tf.frame.AbsoluteSize.X * 0.5
+					if screenPos.X < midX then
+						insertIdx = j
+						break
+					end
+				end
+			end
+			return { kind = "group", idx = gr.idx, insertIdx = insertIdx, frame = gr.frame, allowed = true }
+		end
+	end
+	if insideGui(feltBox, screenPos, 4) then
+		return { kind = "felt", frame = feltBox, allowed = true }
+	end
+	return nil
+end
+
+local function buildDragGhost(ps)
+	local origin = dragLayer.AbsolutePosition
+	local ghost = box(dragLayer, 0, 0, 120, 64, nil)
+	ghost.Active = false
+	ghost.ZIndex = 46
+	local showMax = math.min(3, #ps.ids)
+	for i = showMax, 1, -1 do
+		local t = tiles[ps.ids[i]]
+		if t then
+			local mini = K.tile(ghost, (i - 1) * 14, (showMax - i) * 3, 44, 56, t, nil, true, false, false)
+			mini.Active = false
+			mini.ZIndex = 46 + i
+			for _, d in ipairs(mini:GetDescendants()) do
+				if d:IsA("GuiObject") then d.Active = false end
+			end
+		end
+	end
+	if #ps.ids > 1 then
+		local badge = box(ghost, showMax * 14 + 26, -6, 40, 22, c.accent, 11)
+		badge.Active = false
+		badge.ZIndex = 52
+		K.stroke(badge, c.deep, 1.5)
+		local lbl = text(badge, 0, 0, 40, 22, #ps.ids .. "장", 12, c.deep, "center", "display")
+		lbl.Active = false
+		lbl.ZIndex = 53
+	end
+	local hl = box(dragLayer, 0, 0, 10, 10, nil, 12)
+	hl.Visible = false
+	hl.Active = false
+	hl.ZIndex = 44
+	K.stroke(hl, c.accent, 3, 0.05)
+
+	local pill = box(dragLayer, 0, 0, 126, 26, c.deep, 13)
+	pill.Visible = false
+	pill.Active = false
+	pill.ZIndex = 54
+	K.stroke(pill, c.accent, 1.5, 0.1)
+	local plbl = text(pill, 4, 0, 118, 26, "", 12, c.accent, "center", "display")
+	plbl.Active = false
+	plbl.ZIndex = 55
+
+	ps.ghost = ghost
+	ps.dropHighlight = hl
+	ps.dropPill = pill
+	ps.dropPillText = plbl
+	ps.ghost.Position = UDim2.fromOffset(ps.lastPos.X - origin.X - 22, ps.lastPos.Y - origin.Y - 28)
+end
+
+local function updateDragVisuals(ps, screenPos)
+	local origin = dragLayer.AbsolutePosition
+	ps.lastPos = screenPos
+	if not ps.ghost then
+		buildDragGhost(ps)
+	end
+	ps.ghost.Position = UDim2.fromOffset(screenPos.X - origin.X - 22, screenPos.Y - origin.Y - 28)
+	local hit = hitTestDrop(screenPos, ps)
+	ps.target = hit
+	local hl, pill, plbl = ps.dropHighlight, ps.dropPill, ps.dropPillText
+	if not hit then
+		hl.Visible = false
+		pill.Visible = false
+		return
+	end
+	local tint = if not hit.allowed then c.danger elseif hit.kind == "group" then c.accent elseif hit.kind == "rack" then c.emerald else hex("FFB95A")
+	local msg = if hit.kind == "rack"
+		then (if hit.allowed then "손패로 복귀" else "손패 복귀 불가")
+		elseif hit.kind == "group" then "여기에 붙이기"
+		else "여기에 떼어놓기"
+	local refFrame = if hit.kind == "rack" then rackBox elseif hit.kind == "group" then hit.frame else feltBox
+	if refFrame and refFrame.Parent then
+		hl.Visible = true
+		hl.Position = UDim2.fromOffset(refFrame.AbsolutePosition.X - origin.X - 2, refFrame.AbsolutePosition.Y - origin.Y - 2)
+		hl.Size = UDim2.fromOffset(refFrame.AbsoluteSize.X + 4, refFrame.AbsoluteSize.Y + 4)
+		local st = hl:FindFirstChildOfClass("UIStroke")
+		if st then st.Color = tint end
+	end
+	pill.Visible = true
+	pill.Position = UDim2.fromOffset(screenPos.X - origin.X - 63, screenPos.Y - origin.Y - 56)
+	local pst = pill:FindFirstChildOfClass("UIStroke")
+	if pst then pst.Color = tint end
+	plbl.Text = msg
+	plbl.TextColor3 = tint
+end
+
+local function finishDrag(ps)
+	clearDragVisuals(ps)
+	if not ps.dragging then
+		if not ps.isGroup and ps.primaryId then
+			toggle(ps.primaryId)
+		end
+		return
+	end
+	local hit = ps.target
+	if not hit then
+		return
+	end
+	if hit.kind == "rack" then
+		moveIds(ps.ids, -1, nil, "손패로 복귀했어요")
+	elseif hit.kind == "group" then
+		moveIds(ps.ids, hit.idx, hit.insertIdx, "조합에 붙였어요!")
+	elseif hit.kind == "felt" then
+		if ps.isGroup then
+			return
+		end
+		if ps.sourceGroupIdx > 0 and draft[ps.sourceGroupIdx] and #draft[ps.sourceGroupIdx].ids == 1 and #ps.ids == 1 then
+			return
+		end
+		moveIds(ps.ids, 0, nil, "테이블에 따로 떼어놓았어요")
+	end
+end
+
+local function attachTileGestures(btnObj, id, groupIdx)
+	if not canPlan() then return end
+	btnObj.InputBegan:Connect(function(inp)
+		if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+			local dragList = {}
+			if selected[id] then
+				for sid in pairs(selected) do table.insert(dragList, sid) end
+				table.sort(dragList)
+			else
+				dragList = { id }
+			end
+			local p = Vector2.new(inp.Position.X, inp.Position.Y)
+			pressState = {
+				ids = dragList,
+				primaryId = id,
+				sourceGroupIdx = groupIdx,
+				isGroup = false,
+				startPos = p,
+				lastPos = p,
+				inputObj = inp,
+				dragging = false,
+			}
+		end
+	end)
+	btnObj.MouseButton2Click:Connect(function()
+		quickActionRightClick(id, groupIdx)
+	end)
+end
+
+local function attachGroupDrag(gripObj, groupIdx, ids)
+	if not canPlan() then return end
+	gripObj.InputBegan:Connect(function(inp)
+		if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+			local p = Vector2.new(inp.Position.X, inp.Position.Y)
+			pressState = {
+				ids = table.clone(ids),
+				primaryId = nil,
+				sourceGroupIdx = groupIdx,
+				isGroup = true,
+				startPos = p,
+				lastPos = p,
+				inputObj = inp,
+				dragging = false,
+			}
+		end
+	end)
 end
 
 local function cycleJokerBinding()
@@ -459,6 +787,8 @@ local function eventBurstLabel(ev)
 		return "추가 턴!"
 	elseif ev.kind == "convert" then
 		return "변환!"
+	elseif ev.kind == "rulebreak" then
+		return "특수 규칙!"
 	elseif ev.kind == "collab_unlock" then
 		return "콜라보!"
 	end
@@ -474,7 +804,11 @@ local function eventTint(ev)
 		return c.gold
 	elseif ev.kind == "block" or ev.kind == "reflect" then
 		return c.blue
-	elseif ev.kind == "extra" or ev.kind == "round_win" or ev.kind == "match_win" then
+	elseif ev.kind == "convert" then
+		return c.emerald
+	elseif ev.kind == "rulebreak" then
+		return hex("DF80FF")
+	elseif ev.kind == "extra" or ev.kind == "round_win" or ev.kind == "match_win" or ev.kind == "luck" then
 		return c.accent
 	end
 	return c.purple
@@ -491,6 +825,10 @@ local function dispatchEvent(ev)
 		or ev.kind == "round_win"
 		or ev.kind == "match_win"
 		or (ev.tier or 0) >= 4
+
+	if ev.source and (ev.seat == s.seat or ev.from == s.seat) then
+		recentTriggered[ev.source] = os.clock() + 2.2
+	end
 
 	if ev.kind == "match_win" or ev.kind == "round_win" then
 		Audio.play("victory")
@@ -510,7 +848,7 @@ local function dispatchEvent(ev)
 		Audio.play("joker")
 	elseif ev.kind == "convert" then
 		Audio.play("convert")
-	elseif ev.kind == "extra" then
+	elseif ev.kind == "extra" or ev.kind == "rulebreak" then
 		Audio.play("extra")
 	elseif ev.kind == "luck" or ev.kind == "free" then
 		Audio.play("draftPick", ev.tier or 2)
@@ -533,6 +871,8 @@ local function dispatchEvent(ev)
 	elseif ev.kind == "reflect" and ev.seat and ev.to and scoreRects[ev.seat] and scoreRects[ev.to] then
 		Vfx.attackBeam(vfxLayer, scoreRects[ev.seat], scoreRects[ev.to], c.blue, reduceMotion)
 	end
+
+	Vfx.playCategoryFx(vfxLayer, W, H, ev, scoreRects, tableRect, reduceMotion)
 
 	local label = eventBurstLabel(ev)
 	if label and ev.seat and scoreRects[ev.seat] then
@@ -704,18 +1044,20 @@ local function augmentStrip(topY)
 	text(strip, 10, 0, 56, h, "내 증강", 12, c.dim, "left", "bold")
 	local x = 68
 	local maxW = w - 10
+	local nowT = os.clock()
 	for _, cid in ipairs(comboIds) do
 		local cdef = C.comboById[cid]
 		if cdef and x + 104 <= maxW then
+			local hot = recentTriggered[cid] and recentTriggered[cid] > nowT
 			local cw = math.min(118, math.max(76, #cdef.name * 10 + 24))
 			local chip = K.hit(strip, x, 4, cw, h - 8, function()
 				openRecipes()
 			end, 7)
-			chip.BackgroundColor3 = c.purple:Lerp(c.deep, 0.55)
-			chip.BackgroundTransparency = 0.1
-			local tint = if cdef.tier >= 3 then K.grades[4] else c.purple
-			K.stroke(chip, tint, 1.5, 0.1)
-			text(chip, 4, 0, cw - 8, h - 8, "★ " .. cdef.name, 11, c.white, "center", "bold")
+			chip.BackgroundColor3 = if hot then c.accent:Lerp(c.purple, 0.45) else c.purple:Lerp(c.deep, 0.55)
+			chip.BackgroundTransparency = if hot then 0.0 else 0.1
+			local tint = if hot then c.accent elseif cdef.tier >= 3 then K.grades[4] else c.purple
+			K.stroke(chip, tint, if hot then 2.6 else 1.5, if hot then 0.0 else 0.1)
+			text(chip, 4, 0, cw - 8, h - 8, "★ " .. cdef.name, 11, if hot then c.deep else c.white, "center", "bold")
 			chipRefs[cid] = chip
 			x += cw + 5
 		end
@@ -724,11 +1066,12 @@ local function augmentStrip(topY)
 		local def = C.byId[id]
 		if def and x + 70 <= maxW then
 			local isTemp = (id == me.tempAugment)
+			local hot = recentTriggered[id] and recentTriggered[id] > nowT
 			local isUsable = def.kind ~= "passive"
 				and canUseManual()
 				and ((s.manualRem and s.manualRem[id]) or 0) > 0
 				and not (s.used and s.used[id])
-			local cw = math.min(106, math.max(66, #def.name * 9 + 18))
+			local cw = math.min(110, math.max(66, #def.name * 9 + (if hot then 28 else 18)))
 			local accent = K.grades[def.tier]
 			local chip = K.hit(strip, x, 4, cw, h - 8, function()
 				if isUsable then
@@ -743,10 +1086,11 @@ local function augmentStrip(topY)
 					openBuild(s.seat)
 				end
 			end, 7)
-			chip.BackgroundColor3 = if isUsable then accent:Lerp(c.bg, 0.55) else c.tile
-			chip.BackgroundTransparency = 0.12
-			K.stroke(chip, accent, if isUsable then 2 else 1.1, if isUsable then 0.0 else 0.35)
-			text(chip, 4, 0, cw - 8, h - 8, (if isTemp then "임시:" else "") .. def.name, 11, if isUsable then c.white else accent, "center", "bold")
+			chip.BackgroundColor3 = if hot then c.accent:Lerp(c.bg, 0.35) elseif isUsable then accent:Lerp(c.bg, 0.55) else c.tile
+			chip.BackgroundTransparency = if hot then 0.0 else 0.12
+			K.stroke(chip, if hot then c.accent else accent, if hot then 2.6 elseif isUsable then 2 else 1.1, if hot or isUsable then 0.0 else 0.35)
+			local label = (if hot then "★" else "") .. (if isTemp then "임시:" else "") .. def.name
+			text(chip, 4, 0, cw - 8, h - 8, label, 11, if hot or isUsable then c.white else accent, "center", "bold")
 			chipRefs[id] = chip
 			x += cw + 5
 		end
@@ -880,6 +1224,9 @@ local function drawFelt(parent, x, y, w, h, check, selection)
 	local active = myTurn()
 	local planning = canPlan()
 	local v = box(parent, x, y, w, h, c.felt, 19)
+	feltBox = v
+	tableRect = { x = x, y = y, w = w, h = h }
+	groupRects = {}
 	K.grad(v, c.felt, c.feltDark, 80)
 	K.stroke(v, hex("B783CA"), 1.5, 0.22)
 	local status
@@ -887,36 +1234,57 @@ local function drawFelt(parent, x, y, w, h, check, selection)
 		if check.count > 0 and check.valid then
 			status = "미리 구상 완료! (내 차례 되면 바로 제출 · " .. check.count .. "장)"
 		elseif check.count > 0 and not check.valid then
-			status = "구상 중 · " .. (check.error or "조합 미완성")
+			status = "구상 중 · " .. (check.error or "드래그해 조합 완성")
 		elseif selection > 0 then
-			status = selection .. "장 선택 · 미리 묶기 가능"
+			status = selection .. "장 선택 · 드래그 / 묶기 / 떼기"
 		else
-			status = "내 차례 전에도 손패를 미리 묶어 구상할 수 있어요"
+			status = "드래그로 자유롭게 붙이기·떼기 · 우클릭 빠른 이동"
 		end
 	else
 		status = if check.count > 0 and not check.valid then check.error
-			elseif selection > 0 then selection .. "장 선택 · 새 조합 또는 기존 +"
+			elseif selection > 0 then selection .. "장 선택 · 드래그 / 새 조합 / 떼기"
 			elseif check.valid then "제출 가능 · 내 타일 " .. (check.res and check.res.usedCount or check.count) .. "장"
-			else "손패를 선택하거나 추천 배치를 누르세요"
+			else "드래그·우클릭으로 패를 자유롭게 붙이고 떼세요"
 	end
 	local accent = if check.count > 0 and not check.valid then c.danger elseif check.valid then c.accent else c.sub
-	text(v, 18, 9, 140, 31, if active then "공용 테이블" else "테이블 (구상 중)", 17, c.white)
-	text(v, 160, 8, w - 178, 33, if note ~= "" then note else status, 13, if note ~= "" then c.gold else accent, "right")
+	text(v, 18, 9, 150, 31, if active then "공용 테이블" else "테이블 (구상 중)", 17, c.white)
+	text(v, 170, 8, w - 188, 33, if note ~= "" then note else status, 13, if note ~= "" then c.gold else accent, "right")
 	box(v, 15, 46, w - 30, 1, hex("704B89"))
 	local usable = w - 35
 	local pack, total = Layout.pack(draft, usable, if compact then 46 elseif port then 51 else 54)
-	local area = K.scroll(v, 12, 52, w - 22, h - 59, total + 11, positions, "board")
+	local area = K.scroll(v, 12, 52, w - 22, h - 59, total + 14, positions, "board")
 	if #draft == 0 then
-		text(area, 10, (h - 90) * 0.5, w - 42, 31, if active then "첫 조합을 놓아보세요 (30점 제한 없음)" else "내 손패를 선택해 첫 조합을 미리 구상해보세요", 17, c.sub, "center")
+		text(area, 10, (h - 90) * 0.5, w - 42, 31, if active then "타일을 테이블로 끌어오거나 우클릭해 놓아보세요 (30점 제한 없음)" else "내 손패를 테이블로 끌어와 미리 구상해보세요", 16, c.sub, "center")
 		return
 	end
 	for i, g in ipairs(draft) do
 		local pos = pack[i]
 		local state = check.states[i]
-		local tint = if state == "error" then c.danger elseif g.ruleId then c.purple elseif state == "new" then c.accent else hex("6E4B8C")
-		local group = box(area, 4 + pos.x, 5 + pos.y, pos.w, pos.h, if state == "error" then c.red else hex("190C2E"), 12)
+		local staging = (state == "error" and #g.ids <= 2)
+		local invalidBig = (state == "error" and #g.ids >= 3)
+		local tint = if invalidBig then c.danger elseif staging then hex("FFB95A") elseif g.ruleId then c.purple elseif state == "new" then c.accent else hex("6E4B8C")
+		local bgCol = if invalidBig then c.red elseif staging then hex("3B2714") else hex("190C2E")
+		local group = box(area, 4 + pos.x, 8 + pos.y, pos.w, pos.h, bgCol, 12)
 		group.BackgroundTransparency = if state == "base" then 0.35 else 0.1
-		K.stroke(group, tint, if state == "base" then 1 else 1.7, 0.21)
+		K.stroke(group, tint, if state == "base" then 1 else 1.9, if state == "base" then 0.25 else 0.08)
+
+		-- Whole-group drag grip handle (⋮⋮) on left edge
+		local grip = K.hit(group, 2, 4, 14, pos.h - 8, if planning then function() end else nil, 6)
+		grip.Name = "Grip " .. i
+		grip.BackgroundColor3 = tint
+		grip.BackgroundTransparency = if planning then 0.86 else 1
+		local dotTint = if planning then tint:Lerp(c.white, 0.25) else c.dim
+		for row = 0, 2 do
+			local dy = (pos.h - 8) * 0.5 - 10 + row * 8
+			for col = 0, 1 do
+				box(grip, 3 + col * 5, dy, 3, 3, dotTint, 2)
+			end
+		end
+		if planning then
+			attachGroupDrag(grip, i, g.ids)
+		end
+
+		local tileFrames = {}
 		for j, id in ipairs(g.ids) do
 			local t = tiles[id]
 			local sub = nil
@@ -924,32 +1292,53 @@ local function drawFelt(parent, x, y, w, h, check, selection)
 				local b = g.jokers[id] or g.jokers[tostring(id)]
 				sub = "=" .. (COLOR_SHORT[b.c] or "") .. tostring(b.n)
 			end
-			K.tile(
-				group, 8 + (j - 1) * pos.step, 8, pos.step - 4, pos.h - 16, t,
-				if planning then function() toggle(id) end else nil,
+			local tileBtn = K.tile(
+				group, 18 + (j - 1) * pos.step, 8, pos.step - 4, pos.h - 16, t,
+				if planning then function() end else nil,
 				selected[id], check.private[id], false, sub
 			)
+			if planning then
+				attachTileGestures(tileBtn, id, i)
+			end
+			tileFrames[j] = { id = id, frame = tileBtn }
 		end
+		table.insert(groupRects, { idx = i, frame = group, tileFrames = tileFrames })
+
 		if g.ruleId then
-			local badge = box(group, 6, -4, 48, 15, c.purple, 4)
-			text(badge, 0, 0, 48, 15, g.ruleId, 10, c.night, "center", "display")
+			local badge = box(group, 16, -8, 48, 16, c.purple, 5)
+			badge.ZIndex = 3
+			text(badge, 0, 0, 48, 16, g.ruleId, 10, c.night, "center", "display").ZIndex = 4
+		elseif staging then
+			local badge = box(group, 16, -8, 52, 16, hex("FFB95A"), 5)
+			badge.ZIndex = 3
+			text(badge, 0, 0, 52, 16, "작업 중", 10, c.night, "center", "display").ZIndex = 4
+		elseif invalidBig then
+			local badge = box(group, 16, -8, 58, 16, c.danger, 5)
+			badge.ZIndex = 3
+			text(badge, 0, 0, 58, 16, "조합 확인", 10, c.deep, "center", "display").ZIndex = 4
+		elseif state == "new" then
+			local badge = box(group, 16, -8, 22, 16, c.accent, 5)
+			badge.ZIndex = 3
+			text(badge, 0, 0, 22, 16, "✓", 11, c.night, "center", "display").ZIndex = 4
 		end
-		local sx = pos.w - 51
+
+		local sx = pos.w - 42
 		if planning then
-			local add = K.hit(group, sx, 7, 44, pos.h - 14, function() move(i) end, 9)
+			local add = K.hit(group, sx, 7, 36, pos.h - 14, function() move(i) end, 9)
 			add.BackgroundColor3 = if selection > 0 then c.accent else c.tile
 			add.BackgroundTransparency = if selection > 0 then 0.02 else 0.34
-			local colorPlus = if selection > 0 then c.night elseif state == "error" then c.danger else c.sub
-			box(add, 13, (pos.h - 17) / 2, 18, 3, colorPlus, 2)
-			box(add, 20.5, (pos.h - 32) / 2, 3, 18, colorPlus, 2)
+			local colorPlus = if selection > 0 then c.night elseif invalidBig then c.danger elseif staging then hex("FFB95A") else c.sub
+			box(add, 10, (pos.h - 17) / 2, 16, 3, colorPlus, 2)
+			box(add, 16.5, (pos.h - 30) / 2, 3, 16, colorPlus, 2)
 		else
-			text(group, sx, 0, 44, pos.h, #g.ids .. "장", 14, c.dim, "center")
+			text(group, sx, 0, 36, pos.h, #g.ids .. "장", 12, c.dim, "center")
 		end
 	end
 end
 
 local function rack(parent, x, y, w, h, check, selection)
 	local v = box(parent, x, y, w, h, c.base, 18)
+	rackBox = v
 	K.stroke(v, c.edge, 1, 0.5)
 	local hand = Layout.order(s.hand or {}, check.placed, tiles, byNumber)
 	local title = if not me then "관전 중" else "내 손패 " .. #hand .. "장"
@@ -959,9 +1348,9 @@ local function rack(parent, x, y, w, h, check, selection)
 	if (s.pendingFreeConvert or 0) > 0 then extraInfo ..= "자유변환 " .. s.pendingFreeConvert .. "  " end
 	if (s.pendingHalfConvert or 0) > 0 then extraInfo ..= "반자유변환 " .. s.pendingHalfConvert .. "  " end
 	if extraInfo == "" then
-		extraInfo = if selection > 0 then selection .. "장 선택" elseif #me.names > 0 then table.concat(me.names, " · ") else "증강 " .. #me.build .. "개"
+		extraInfo = if selection > 0 then selection .. "장 선택 · 테이블로 드래그" elseif #me.names > 0 then table.concat(me.names, " · ") else "증강 " .. #me.build .. "개 · 우클릭 자동 붙이기"
 	end
-	text(v, 150, 5, w - 410, 34, extraInfo, 14, c.accent)
+	text(v, 150, 5, w - 410, 34, extraInfo, 13, c.accent)
 	local sw = if port then 96 else 108
 	for j, mode in ipairs({ "색상순", "숫자순" }) do
 		local chosenMode = (j == 2) == byNumber
@@ -989,11 +1378,14 @@ local function rack(parent, x, y, w, h, check, selection)
 		local n = math.min(columns, #hand - row * columns)
 		local xx = (w - 18 - (n - 1) * step - tw) / 2 + ((i - 1) % columns) * step
 		local yy = 8 + row * stride
-		K.tile(
+		local tileBtn = K.tile(
 			list, xx, yy, tw, th, tiles[id],
-			if canPlan() then function() toggle(id) end else nil,
+			if canPlan() then function() end else nil,
 			selected[id], false, false
 		)
+		if canPlan() then
+			attachTileGestures(tileBtn, id, 0)
+		end
 	end
 	if #hand == 0 then
 		text(list, 0, 6, w - 18, maxHeight - 10, if check.valid and myTurn() then "제출하면 판 승리! (반사 주의)" else "모든 손패를 구상에 배치했어요", 17, c.accent, "center")
@@ -1001,11 +1393,13 @@ local function rack(parent, x, y, w, h, check, selection)
 end
 
 redrawBoard = function()
+	feltBox, rackBox, groupRects = nil, nil, {}
 	if turnBody then turnBody:Destroy() end
 	turnBody = box(page, 0, 0, W, H, nil)
 	local top = layout.tableTop
 	local w = W - P * 2
 	local check = Layout.check(s.board, draft, s.hand or {}, tiles, owned, activeCombos, s.specialRem or {}, s.seat, Rules)
+	currentCheck = check
 	local selection, canReturn = 0, true
 	for id in pairs(selected) do
 		selection += 1
@@ -1026,12 +1420,13 @@ redrawBoard = function()
 		return
 	end
 	local x = P
-	local function action(width, caption, style, fn)
-		btn(turnBody, x, bottom, width, ah, caption, style, fn, 14)
+	local function action(width, caption, style, fn, fsz)
+		btn(turnBody, x, bottom, width, ah, caption, style, fn, fsz or 13)
 		x += width + 8
 	end
-	local split = if port then (w - 32) / 5 else (w - 64) * 0.105
+	local split = if port then (w - 40) / 6 else (w - 72) * 0.088
 	action(split, if selection > 0 then "묶기 " .. selection else "새 조합", "secondary", if selection > 0 then function() move(0) end else nil)
+	action(split, if port then "쪼개기" else "떼기/쪼개기", "split", if selection > 0 then splitOrPeel else nil, if port then 12 else 12)
 	action(split, "손패 복귀", "quiet", if selection > 0 and canReturn then function() move(-1) end else nil)
 	action(split, "조커 지정", "quiet", if selection > 0 then cycleJokerBinding else nil)
 	action(split, "되돌리기", "quiet", if #saved > 0 then undo else nil)
@@ -1048,13 +1443,13 @@ redrawBoard = function()
 			if rem > 0 and not (s.used and s.used[id]) then canUseSkill = true; break end
 		end
 	end
-	action(u, if myTurn() then "추천 배치" else "추천 구상", "rune", hint)
-	action(u, if canUseSkill then "능력/변환" else "내 증강", "ability", function() Audio.play("click"); show("skills") end)
+	action(u, if myTurn() then "추천 배치" else "추천 구상", "rune", hint, 14)
+	action(u, if canUseSkill then "능력/변환" else "내 증강", "ability", function() Audio.play("click"); show("skills") end, 14)
 	if myTurn() then
-		action(W - P - x, if check.valid then "확정 (" .. check.count .. "장) →" else "제출하기", "primary", if check.valid then submit else nil)
+		action(W - P - x, if check.valid then "확정 (" .. check.count .. "장) →" else "제출하기", "primary", if check.valid then submit else nil, 15)
 	else
 		local waitTxt = if check.count > 0 then "대기 (구상 " .. check.count .. "장)" else "내 차례 대기 중"
-		action(W - P - x, waitTxt, "quiet", nil)
+		action(W - P - x, waitTxt, "quiet", nil, 14)
 	end
 end
 
@@ -1094,12 +1489,8 @@ end
 local function cardView(v, w, h, o, isDraft)
 	local id = o.id
 	local card = C.byId[id]
-	local accent = K.grades[card.tier]
 	local t = card.tier
-	local crown = ({ hex("503A80"), hex("683F67"), hex("7035A7"), hex("8B365D") })[t]
-	K.grad(v, crown, hex("201039"), 83)
-	K.stroke(v, accent, if t >= 3 then 2 else 1.4, 0.08)
-	K.trim(v, w, h, accent)
+	local accent = K.cardFrame(v, w, h, t, not reduceMotion)
 	local catName = C.categories[card.category] or ""
 	local kindTag = if card.kind == "passive" then "자동" else "수동"
 	local syn = buildSynergyTexts(id, o.collabHint)
@@ -1271,12 +1662,14 @@ end
 
 local tips = {
 	{ "판과 승점", "4인 기본, 12장 배분, 최초 30점 제한 없음. 손패 0장 1위만 +1점, 먼저 3점(테스트 2점)이면 우승." },
+	{ "자유 패 조작", "타일(또는 왼쪽 ⋮⋮ 손잡이로 조합 전체)을 끌어 빈 테이블·다른 조합·손패로 자유롭게 이동하세요! 우클릭 시 손패는 자동 붙이기/내려놓기, 테이블 타일은 복귀·떼어놓기." },
+	{ "떼기/쪼개기", "4장 이상 조합의 가운데 타일 1장을 선택하고 X(또는 떼기/쪼개기)를 누르면 두 묶음으로 쪼개집니다. 1~2장 임시 배치는 주황색 '작업 중'으로 표시됩니다." },
 	{ "타이머", "증강 선택/상점 각 " .. C.draftSeconds .. "초(모두 완료 시 즉시 진행). 플레이어 턴 " .. C.turnSeconds .. "초(패 먹기/턴 넘기기 시 즉시 다음 턴). 판 전체 " .. C.roundSeconds .. "초." },
 	{ "미리 구상/증강", "내 턴이 아니어도 손패를 미리 묶어 구상하고, 수동 증강·변환권을 미리 사용할 수 있습니다! (확정 제출·패 먹기만 내 턴)" },
 	{ "조커/특수", "일반 조합당 조커 최대 1개·실제 타일 2개 이상. 특수 조합은 카드 설명의 예시대로 구성하며 생성자만 확장할 수 있습니다." },
 	{ "콜라보 시너지", "각 카드 하단 시너지 박스에서 조합 재료와 강화 효과를 바로 확인할 수 있습니다. 클릭하면 도감으로 이동합니다." },
-	{ "오디오/연출", "상단 ♪(배경음악) / 음(효과음) / 연출(흔들림·섬광) 버튼으로 각각 토글할 수 있습니다." },
-	{ "단축키", "H 추천 · G 묶기 · R 손패 복귀 · Z 되돌리기 · A 능력/변환 · P 패 먹기/턴 넘기기 · Enter 제출 · Esc 닫기" },
+	{ "오디오/연출", "상단 ♪(배경음악) / 음(효과음) / 연출(흔들림·섬광·이펙트) 버튼으로 각각 토글할 수 있습니다." },
+	{ "단축키", "H 추천 · G 묶기 · X 떼기/쪼개기 · R 손패 복귀 · Z 되돌리기 · A 능력/변환 · P 패 먹기/턴 넘기기 · Enter 제출 · Esc 닫기" },
 }
 
 local function startCast(id, mode)
@@ -1531,6 +1924,7 @@ local function castView(v, w, h)
 end
 
 show = function(which)
+	if which then cancelDrag() end
 	if popup then popup:Destroy(); popup = nil end
 	dialogTimer = nil
 	modal = which
@@ -1610,6 +2004,8 @@ clock = function()
 end
 
 render = function()
+	cancelDrag()
+	feltBox, rackBox, groupRects = nil, nil, {}
 	if page then page:Destroy() end
 	timer, roundTimer, bar, turnBody = nil, nil, nil, nil
 	page = box(root, 0, 0, W, H, nil)
@@ -1718,12 +2114,39 @@ Input.InputBegan:Connect(function(input, processed)
 		if key == Enum.KeyCode.H then hint()
 		elseif key == Enum.KeyCode.Z then undo()
 		elseif key == Enum.KeyCode.G then move(0)
+		elseif key == Enum.KeyCode.X then splitOrPeel()
 		elseif key == Enum.KeyCode.R then move(-1)
 		elseif key == Enum.KeyCode.A then Audio.play("click"); show("skills")
 		elseif key == Enum.KeyCode.P and myTurn() and not s.pendingDrawPick then
 			Audio.play(if s.retryActive then "click" else "draw")
 			send(if s.retryActive then "endRetry" else "draw")
 		elseif key == Enum.KeyCode.Return and myTurn() then submit() end
+	end
+end)
+
+Input.InputChanged:Connect(function(input)
+	if not pressState or modal then return end
+	if input.UserInputType == Enum.UserInputType.MouseMovement
+		or (input.UserInputType == Enum.UserInputType.Touch and input == pressState.inputObj)
+	then
+		local pos = Vector2.new(input.Position.X, input.Position.Y)
+		if not pressState.dragging and (pos - pressState.startPos).Magnitude > 7 then
+			pressState.dragging = true
+		end
+		if pressState.dragging then
+			updateDragVisuals(pressState, pos)
+		end
+	end
+end)
+
+Input.InputEnded:Connect(function(input)
+	if not pressState then return end
+	if input.UserInputType == Enum.UserInputType.MouseButton1
+		or (input.UserInputType == Enum.UserInputType.Touch and input == pressState.inputObj)
+	then
+		local ps = pressState
+		pressState = nil
+		finishDrag(ps)
 	end
 end)
 

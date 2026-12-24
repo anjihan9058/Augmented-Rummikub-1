@@ -192,7 +192,11 @@ return function(C, Rules)
 			end
 			p.gold -= cost
 			give(p, id)
-			table.remove(p.offer, table.find(p.offer, id))
+			for index = #p.offer, 1, -1 do
+				if p.owned[p.offer[index]] then
+					table.remove(p.offer, index)
+				end
+			end
 			if draft then
 				p.ready = true
 			end
@@ -588,9 +592,6 @@ return function(C, Rules)
 				if comeback and a.cash then
 					gold += 8
 					points += one(b.comeback)
-					if not self:bonus(p, 3) then
-						gold += 4
-					end
 				end
 			else
 				if a.vault then
@@ -605,6 +606,10 @@ return function(C, Rules)
 				a.jackpot, p.upgraded.jackpot = nil, nil
 				table.remove(p.build, table.find(p.build, "jackpot"))
 				recalc(p)
+			end
+			-- A jackpot earned from the payout belongs to the following deal.
+			if comeback and a.cash and not self:bonus(p, 3) then
+				gold += 4
 			end
 			p.score += points
 			p.gold += gold

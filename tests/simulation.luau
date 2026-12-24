@@ -1,7 +1,12 @@
 local C = require("../src/shared/Catalog")
 local Rules = require("../src/shared/Rules")
 local Engine = require("../src/server/Engine")(C, Rules)
-local n = tonumber(...) or 100
+local args = { ... }
+local n = tonumber(args[1]) or 100
+C.drawOptions = tonumber(args[2]) or C.drawOptions
+C.turnCap = tonumber(args[3]) or C.turnCap
+local assumed = tonumber(args[4]) or 7
+assert(n > 0 and C.turnCap >= 4 and C.drawOptions >= 1 and assumed > 0)
 local rounds, turns, caps, commands, time = 0, 0, 0, 0, 0
 local minimum, maximum = math.huge, 0
 local function invariant(m)
@@ -58,11 +63,13 @@ for seed = 1, n do
 	rounds += m.round
 	minimum = math.min(minimum, total)
 	maximum = math.max(maximum, total)
-	time += total * 7 + C.shopSeconds * (m.round - 1) + C.draftSeconds
+	time += total * assumed + C.shopSeconds * (m.round - 1) + C.draftSeconds
 end
 print(
 	string.format(
-		"%d matches PASS | %d actions | %.2f deals/match | %.2f turns/deal | %d-%d turns/match | %d/%d caps | %.1f min at 7s/turn + full breaks",
+		"%d options · %d turn cap · %d matches PASS | %d actions | %.2f deals/match | %.2f turns/deal | %d-%d turns/match | %d/%d caps | %.1f min at %.1fs/turn + full breaks",
+		C.drawOptions,
+		C.turnCap,
 		n,
 		commands,
 		rounds / n,
@@ -71,6 +78,7 @@ print(
 		maximum,
 		caps,
 		rounds,
-		time / n / 60
+		time / n / 60,
+		assumed
 	)
 )

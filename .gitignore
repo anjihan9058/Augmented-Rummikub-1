@@ -6,3 +6,4 @@ sourcemap.json
 .vscode/
 .env*
 tools/
+!play/RummyChaos.rbxl

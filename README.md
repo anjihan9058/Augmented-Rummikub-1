@@ -4,15 +4,30 @@
 
 [**Roblox Studio 실행 파일 받기**](https://github.com/jhy081508-ctrl/Augmented-Rummikub/raw/refs/heads/main/play/RummyChaos.rbxl)  ·  [증강체 150종과 콜라보 40종 도감](CATALOG.md)
 
+![RUMMY CHAOS 대기실](docs/lobby.png)
+
+| 공용 테이블과 손패 | 증강체 상점 |
+| --- | --- |
+| [![4인 대전](docs/table.png)](docs/table.png) | [![증강체 상점](docs/shop.png)](docs/shop.png) |
+
+[세로 화면 크게 보기](docs/mobile.png) · 미리보기는 예시 경기 데이터와 게임의 UI 코드를 사용해 별도로 렌더링했습니다. 실제 Studio에서 보이는 글꼴, 여백과 효과는 다를 수 있습니다.
+
 ## 바로 시작하기
 
 1. 위 링크로 게임 파일을 내려받아 Roblox Studio에서 엽니다. 저장소의 [play 폴더](play)에서 파일을 선택한 뒤 **Download raw file**을 눌러도 됩니다.
-2. **Play**로 실행합니다. 혼자 테스트할 때는 대기실에서 **빈자리 봇으로 채우고 시작**을 누릅니다. 첫 증강체를 하나 선택하면 타일이 배분됩니다.
-3. 내 차례에 **추천 배치**를 누르고 **제출하고 턴 종료**로 확정해 보세요. 직접 배치하려면 손패나 테이블의 타일을 고른 뒤 **묶기** 또는 기존 줄의 **＋**를 누릅니다.
-4. 낼 타일이 없으면 오른쪽에서 한 장을 골라 뽑습니다. 위쪽 플레이어 정보를 누르면 상대의 증강체와 콜라보를 볼 수 있습니다.
+2. **Play**로 실행합니다. 혼자 테스트할 때는 대기실에서 **봇과 바로 시작**을 누릅니다. 첫 증강체를 하나 선택하면 타일이 배분됩니다.
+3. 내 차례에 **추천 배치**를 누르고 **N장 제출**로 확정해 보세요. 직접 배치하려면 손패나 테이블의 타일을 고른 뒤 **묶기 N장** 또는 기존 줄의 **＋**를 누릅니다.
+4. 낼 타일이 없으면 화면 오른쪽에서 한 장을 골라 뽑습니다. 세로 화면에서는 테이블 아래에 뽑기 후보가 표시됩니다. 위쪽 플레이어 정보를 누르면 상대의 증강체와 콜라보를 볼 수 있습니다.
 5. 4인 테스트는 Studio에서 **Server & Clients**로 클라이언트 4개를 시작합니다. 네 자리가 모두 차면 자동으로 시작합니다. 배포할 때는 서버 최대 인원을 4명으로 설정하는 것을 권장합니다.
 
-저장소에는 Studio용 빌드와 소스가 있습니다. Roblox에 공개 배포하지 않았습니다. 현재 화면은 PC 가로 화면을 기준으로 제작했습니다.
+저장소에는 Studio용 빌드와 소스가 있습니다. Roblox에 공개 배포하지 않았습니다. 화면 크기에 따라 가로, 세로, 작은 가로 화면용 배치를 자동으로 전환합니다.
+
+## 화면과 조작
+
+- 타일은 숫자 아래의 기호로도 색을 구분할 수 있습니다. 선택한 타일에는 금색 테두리와 체크 표시가 생깁니다. 같은 타일을 한 번 더 누르면 선택이 풀립니다.
+- **한 단계 전**은 마지막 이동만 되돌립니다. **초기화**는 이번 턴의 배치를 모두 취소합니다. 테이블에 옮긴 내 타일만 다시 가져오려면 해당 타일을 선택하고 **손패 복귀**를 누르세요.
+- 상점에서 **완성**이 표시된 카드는 구매하면 해당 콜라보의 재료가 모두 모입니다. **연계**를 누르면 필요한 증강체를 확인할 수 있습니다.
+- 키보드에서는 `H` 추천 배치, `G` 새 조합, `Z` 한 단계 전, `R` 손패 복귀, `A` 능력 사용, `Enter` 제출을 지원합니다.
 
 ## 한 판과 한 경기
 
@@ -43,8 +58,9 @@ Rojo 7.8.1과 Luau CLI 0.751에서 아래 명령으로 검증했습니다. Studi
 
 ```sh
 luau tests/spec.luau
+luau tests/layout.luau
 luau tests/simulation.luau -a 200 5 80 7
-luau-analyze src/shared src/server/Engine.luau tests
+luau-analyze src/client/Layout.luau src/shared src/server/Engine.luau tests
 luau-compile --null src tests
 rojo build -o play/RummyChaos.rbxl
 ```
@@ -64,4 +80,4 @@ rojo build -o play/RummyChaos.rbxl
 - [게임 설정과 능력 목록](src/shared/Catalog.luau)에서 숫자와 가격, 콜라보 조건을 조정합니다. 목록 변경 후 `luau scripts/catalog.luau`의 UTF-8 출력을 도감에 반영합니다.
 - [조합 검증과 추천](src/shared/Rules.luau)은 타일 ID의 출처와 중복, 기존 배치 보존 여부를 검사합니다.
 - [경기 엔진](src/server/Engine.luau)은 서버에서 턴, 공격, 정산, 상점과 봇을 처리합니다. [서버 진입점](src/server/Main.server.luau)은 좌석과 네트워크 요청, 시간 제한을 관리합니다.
-- [한국어 인터페이스](src/client/Game.client.luau)는 개인 배치 초안과 화면을 관리합니다. 소스를 수정하면 실행 파일도 다시 빌드하세요.
+- [한국어 인터페이스](src/client/Game.client.luau)는 개인 배치 초안과 화면을 관리합니다. [화면 배치와 판정 안내](src/client/Layout.luau), [공통 그래픽과 버튼](src/client/Kit.luau)을 별도로 관리합니다. 소스를 수정하면 실행 파일도 다시 빌드하세요.

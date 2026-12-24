@@ -10,7 +10,11 @@
     },
     "StarterPlayer": {
       "StarterPlayerScripts": {
-        "ChaosUI": { "$path": "src/client/Game.client.luau" }
+        "ChaosUI": {
+          "$path": "src/client/Game.client.luau",
+          "Kit": { "$path": "src/client/Kit.luau" },
+          "Layout": { "$path": "src/client/Layout.luau" }
+        }
       }
     }
   }

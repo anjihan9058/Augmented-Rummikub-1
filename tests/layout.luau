@@ -65,4 +65,41 @@ assert(check3.valid and check3.states[1] == "new" and check3.count == 3)
 local sorted = Layout.recipes(C.combos, { A003 = true, A096 = true }, "A003")
 assert(#sorted > 0 and sorted[1].left == 0 and sorted[1].recipe.id == "C001")
 
+-- Check Layout.cardMetrics non-overlap across all 5 viewports (draft 3-col, shop 4-col, with/without free offer).
+local function noOverlap(a, b, label)
+	local horiz = (a.x + a.w <= b.x) or (b.x + b.w <= a.x)
+	local vert = (a.y + a.h <= b.y) or (b.y + b.h <= a.y)
+	assert(horiz or vert, label .. " overlap!")
+end
+
+for _, view in ipairs({
+	{ 1920, 1080, false },
+	{ 1280, 720, false },
+	{ 844, 390, false },
+	{ 390, 844, true },
+	{ 768, 1024, true },
+}) do
+	local sc = Layout.screen(view[1], view[2])
+	local W, H, P, port = sc.w, sc.h, sc.pad, sc.portrait
+	local w = W - 2 * P
+	local cases = {
+		{ name = "draft", cw = if port then w else (w - 32) / 3, ch = if port then math.floor((H - 52 - 148 - 24) / 3) else math.min(500, H - 52 - 148) },
+		{ name = "shop", cw = if port then w - 6 else math.floor((w - 36) / 4), ch = if port then 196 else math.min(500, H - 126 - 196) },
+		{ name = "shop+free", cw = if port then w - 6 else math.floor((w - 36) / 4), ch = if port then 196 else math.min(500, H - 126 - 236) },
+	}
+	for _, cs in ipairs(cases) do
+		for _, hasSyn in ipairs({ true, false }) do
+			local m = Layout.cardMetrics(cs.cw, cs.ch, port, hasSyn)
+			local tag = string.format("%dx%d %s syn=%s", view[1], view[2], cs.name, tostring(hasSyn))
+			noOverlap(m.icon, m.desc, tag .. " icon/desc")
+			noOverlap(m.icon, m.syn, tag .. " icon/syn")
+			noOverlap(m.desc, m.syn, tag .. " desc/syn")
+			noOverlap(m.syn, m.btn, tag .. " syn/btn")
+			noOverlap(m.desc, m.btn, tag .. " desc/btn")
+			assert(m.syn.y + m.syn.h <= cs.ch, tag .. " syn bounds")
+			assert(m.btn.y + m.btn.h <= cs.ch, tag .. " btn bounds")
+		end
+	end
+end
+
 print("PASS layout v3.0")

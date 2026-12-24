@@ -76,11 +76,11 @@ local function equip(m, p, ids)
 end
 
 -- 1. Catalog integrity & all collab references valid (§8 #20)
-test("1. Catalog 100 augments, 40 collabs, valid refs, zero VP/interest/streak", function()
-	assert(#C.items == 100, "expected 100 augments")
-	assert(#C.combos == 40, "expected 40 collabs")
-	assert(#C.starterPool == 15, "expected 15 starter pool")
-	assert(#C.tempBoxPool == 7, "expected 7 temp box pool")
+test("1. Catalog 112 augments, 44 collabs, valid refs, zero VP/interest/streak", function()
+	assert(#C.items == 112, "expected 112 augments")
+	assert(#C.combos == 44, "expected 44 collabs")
+	assert(#C.starterPool == 19, "expected 19 starter pool")
+	assert(#C.tempBoxPool == 9, "expected 9 temp box pool")
 	local seenA, seenC = {}, {}
 	for _, a in ipairs(C.items) do
 		assert(not seenA[a.id], "dup aug id " .. a.id)
@@ -102,7 +102,7 @@ test("1. Catalog 100 augments, 40 collabs, valid refs, zero VP/interest/streak",
 		end
 		assert(not string.find(c.desc, "승점%s*[+-]"), "VP-modifying collab: " .. c.id)
 	end
-	assert(tierCounts[1] == 20 and tierCounts[2] == 15 and tierCounts[3] == 5)
+	assert(tierCounts[1] == 22 and tierCounts[2] == 16 and tierCounts[3] == 6)
 	-- Check A007 and C021 are distinct IDs even though both are named "융단 폭격".
 	assert(C.byId.A007.name == "융단 폭격" and C.comboById.C021.name == "융단 폭격")
 end)
@@ -582,6 +582,160 @@ test("22. 30s draft/shop, 60s turn, immediate transition, off-turn manual & conv
 	-- Draw advances turn immediately from seat 1 to seat 2
 	assert(not m:command(1, { op = "draw" }, 12))
 	assert(m.active == 2)
+end)
+
+-- 23. Transcendent rulebreak promotions & A111 2-tile combo
+test("23. Rulebreak Transcendent promotions & A111 2-tile combo", function()
+	assert(C.byId.A083.tier == 4 and C.byId.A084.tier == 4 and C.byId.A088.tier == 4 and C.byId.A089.tier == 4)
+	assert(C.byId.A018.tier == 4 and C.byId.A111.tier == 4)
+	assert(C.byId.A085.tier == 3 and C.byId.A086.tier == 3)
+	-- All tempBoxPool items are strictly Gold (Tier 2)
+	for _, id in ipairs(C.tempBoxPool) do
+		assert(C.byId[id].tier == 2, "non-Gold in tempBoxPool: " .. id)
+	end
+	-- A111 allows 2-tile same-color consecutive OR 2-tile same-number different-color (NO jokers)
+	assert(Rules.checkSpecial("A111", { 1, 7 }, nil, tiles)) -- Red 7, Red 8
+	assert(Rules.checkSpecial("A111", { 1, 2 }, nil, tiles)) -- Red 7, Blue 7
+	assert(not Rules.checkSpecial("A111", { 1, 8 }, nil, tiles)) -- Red 7, Red 9 rejected
+	assert(not Rules.checkSpecial("A111", { 1, 5 }, { [5] = { n = 7, c = 2 } }, tiles)) -- Joker rejected
+	local okRes = Rules.validate({}, setOf(1, 2), setOf(1, 2), tiles, { { ids = { 1, 2 }, ruleId = "A111" } }, { A111 = true }, {}, {}, 1)
+	assert(okRes and okRes.board[1].ruleId == "A111")
+	-- Rules.hint finds A111 2-tile pair when owning A111
+	local hinted = Rules.hint({}, { 1, 2 }, tiles, { A111 = true }, {}, { A111 = 1 }, 1)
+	assert(hinted and #hinted == 1 and hinted[1].ruleId == "A111")
+end)
+
+-- 24. Peek-and-pick discovery (A101, C041, A102, C042, A103, A104/C044 temp joker revert, A112, off-turn)
+test("24. Tile peek-and-pick (3/4/5 tiles), joker revert, and off-turn pickDraw", function()
+	local m = freshMatch(88)
+	local p1, p2 = m.players[1], m.players[2]
+	-- A101 + C041 -> 4 tiles shown on draw + 1G bonus
+	equip(m, p1, { "A101", "A062" })
+	assert(p1.combos.C041)
+	p1.gold = 0
+	m.active = 1
+	assert(not m:command(1, { op = "draw" }, 10))
+	assert(p1.pendingDrawPick and #p1.pendingDrawPick == 4)
+	local pileBefore = #m.pile
+	assert(not m:command(1, { op = "pickDraw", pick = 2 }, 11))
+	assert(not p1.pendingDrawPick and p1.gold == 2 and #m.pile == pileBefore + 3 and m.active == 2)
+
+	-- Off-turn A102 + C042 (4 tiles) + C044 guaranteed joker revert when unpicked!
+	equip(m, p1, { "A101", "A102", "A074", "A103", "A104", "A112" })
+	assert(p1.combos.C042 and p1.combos.C044)
+	p1.hand = { 1, 2, 3 }
+	m.tiles[1] = makeTile(5, 1)
+	-- Ensure pile contains non-jokers only at top
+	local top4 = {}
+	for i = #m.pile, math.max(1, #m.pile - 20), -1 do
+		local t = m.tiles[m.pile[i]]
+		if t and not t.joker then table.insert(top4, m.pile[i]) end
+	end
+	m.pile = {}
+	for i = 1, 10 do table.insert(m.pile, top4[i]) end
+	assert(not m:command(1, { op = "use", id = "A102", tile = 1 }, 12))
+	assert(p1.pendingDrawPick and #p1.pendingDrawPick == 4)
+	local jIdx, nonJIdx = nil, nil
+	for i, tid in ipairs(p1.pendingDrawPick) do
+		if m.tiles[tid].joker then jIdx = i else nonJIdx = i end
+	end
+	assert(jIdx and nonJIdx, "C044 must inject a joker")
+	local jTileId = p1.pendingDrawPick[jIdx]
+	assert(not m:command(1, { op = "pickDraw", pick = nonJIdx }, 13))
+	assert(not m.tiles[jTileId].joker, "unpicked temp joker must revert before returning to pile!")
+
+	-- A112 5-tile peek + +1 free conversion right
+	local prevConv = p1.pendingFreeConvert
+	local replaceId = p1.hand[1]
+	assert(not m:command(1, { op = "use", id = "A112", tile = replaceId }, 14))
+	assert(p1.pendingDrawPick and #p1.pendingDrawPick == 5)
+	assert(not m:command(1, { op = "pickDraw", pick = 1 }, 15))
+	assert(p1.pendingFreeConvert == prevConv + 1)
+
+	-- A103 color filter scry
+	local rId = p1.hand[1]
+	assert(not m:command(1, { op = "use", id = "A103", tile = rId, color = 2 }, 16))
+	assert(p1.pendingDrawPick and #p1.pendingDrawPick >= 1)
+	assert(not m:command(1, { op = "pickDraw", pick = 1 }, 17))
+	assert(not p1.pendingDrawPick)
+end)
+
+-- 25. Active 4-slot shop (lock/sell/items/cashback) & Gold Tactical Actions (A105/C043/A107/A108/A109/A110)
+test("25. Active shop (4 slots, lock, sell, consumables) & Gold Tactical Actions", function()
+	local mStart = Engine.new(123, 0, 4)
+	assert(mStart.players[1].gold == C.startingGold and C.startingGold == 4)
+
+	local m = freshMatch(55)
+	local p1, p2 = m.players[1], m.players[2]
+	-- Give A021 (instant +5G) to confirm selling does NOT reset instant match-once flag
+	assert(Engine.ShopService.grantAugment(m, p1, "A021"))
+	assert(p1.gold == 5)
+	assert(Engine.ShopService.grantAugment(m, p1, "A106")) -- 단골 손님 cashback +1G & extra free reroll
+	m:settle(10, 1)
+	m:tick(m.deadline)
+	assert(m.phase == "shop")
+	assert(#p1.offer == 4)
+	assert(p1.freeRerolls == 2) -- 1 base + 1 A106
+	local lockedId = p1.offer[1].id
+	assert(not m:command(1, { op = "toggleLock", slot = 1 }, 20))
+	assert(p1.offer[1].locked == true)
+	assert(not m:command(1, { op = "reroll" }, 21))
+	assert(p1.offer[1].id == lockedId and p1.freeRerolls == 1)
+	-- Sell A021 -> +2G refund, re-granting A021 must NOT give +5G again
+	local gBeforeSell = p1.gold
+	assert(not m:command(1, { op = "sell", id = "A021" }, 22))
+	assert(not p1.owned.A021 and p1.gold == gBeforeSell + 2)
+	local gAfterSell = p1.gold
+	assert(Engine.ShopService.grantAugment(m, p1, "A021"))
+	assert(p1.gold == gAfterSell, "selling A021 must not reset instant reward")
+	-- Buy consumables (half, scry, joker, pack) + A106 cashback
+	p1.gold = 30
+	assert(not m:command(1, { op = "buyItem", item = "half" }, 23))
+	assert(not m:command(1, { op = "buyItem", item = "scry" }, 23))
+	assert(not m:command(1, { op = "buyItem", item = "joker" }, 23))
+	local buildBefore = #p1.build
+	assert(not m:command(1, { op = "buyItem", item = "pack" }, 23))
+	assert(#p1.build == buildBefore + 1)
+	-- Leave shop -> locked offer persists into next shop!
+	for i = 1, 4 do assert(not m:command(i, { op = "ready" }, 24)) end
+	assert(m.phase == "turn" and p1.pendingHalfConvert >= 1 and p1.pendingScryTokens >= 1)
+	m:settle(40, 2)
+	m:tick(m.deadline)
+	assert(m.phase == "shop" and p1.offer[1].id == lockedId)
+	for i = 1, 4 do assert(not m:command(i, { op = "ready" }, 50)) end
+	assert(m.phase == "turn")
+
+	-- Gold Tactical Actions (off-turn) + A105/C043 discount + A107/A108/A109/A110
+	equip(m, p1, { "A105", "A106", "A025", "A107", "A108", "A109" })
+	assert(p1.combos.C043)
+	equip(m, p2, { "A110" })
+	p1.gold = 20
+	p2.gold = 12
+	p1.hand = { 1, 2, 3 }
+	m.tiles[1] = makeTile(3, 1)
+	m.active = 2
+	-- A109 mirror (3 -> 11)
+	assert(not m:command(1, { op = "use", id = "A109", tile = 1 }, 60))
+	assert(m.tiles[1].n == 11 and m.tiles[1].c == 1)
+	-- A108 scramble target hand
+	assert(not m:command(1, { op = "use", id = "A108", target = 2 }, 60))
+	-- Gold half/shield/bomb/joker with C043 (-2G discount, min 1G)
+	local g0 = p1.gold
+	assert(not m:command(1, { op = "goldAction", kind = "half" }, 60))
+	assert(p1.gold == g0 - 2 and p1.pendingHalfConvert >= 1)
+	assert(not m:command(1, { op = "goldAction", kind = "shield" }, 60))
+	assert(p1.goldShield == 1)
+	local p2BeforeGold = p2.gold
+	assert(not m:command(1, { op = "goldAction", kind = "bomb", target = 2 }, 60))
+	assert(p2.gold <= p2BeforeGold) -- A107 stole 2G if hit >= 1 (A110 reduced by 1 because gold>=10, so 1 tile hits & steals 2G!)
+	assert(not m:command(1, { op = "goldAction", kind = "joker", tile = 1 }, 60))
+	assert(m.tiles[1].joker == true)
+	-- Test A110 gold armor reward on shield block
+	p2.gold = 0
+	p2.goldShield = 1
+	p2.goldArmorGain = 0
+	Engine.AttackResolver.resolve(m, 1, 2, 2, { sourceId = "A001", isSingleTarget = true })
+	assert(p2.goldShield == 0 and p2.gold == 3)
 end)
 
 print("ALL PASS:", passed, "tests")

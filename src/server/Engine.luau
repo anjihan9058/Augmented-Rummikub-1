@@ -92,6 +92,7 @@ return function(C, Rules)
 			if MatchState.hasAugment(p, "A047") then
 				shieldCount += math.max(0, 2 - (p.roundUses.A047 or 0))
 			end
+			shieldCount += (p.goldShield or 0)
 			local reflectCount = 0
 			if MatchState.hasAugment(p, "A050") then
 				reflectCount += math.max(0, 1 - (p.roundUses.A050 or 0))
@@ -120,8 +121,9 @@ return function(C, Rules)
 		end
 
 		local offerView = {}
+		local slotCount = if self.phase == "shop" then (C.shopSlots or 4) else 3
 		if me then
-			for slot = 1, 3 do
+			for slot = 1, slotCount do
 				local o = me.offer[slot]
 				if o and o ~= false then
 					local def = C.byId[o.id]
@@ -134,6 +136,7 @@ return function(C, Rules)
 						free = o.free == true or cost == 0,
 						discountTag = tag,
 						collabHint = o.collabHint == true,
+						locked = o.locked == true,
 					}
 				elseif o == false then
 					offerView[slot] = false
@@ -151,7 +154,8 @@ return function(C, Rules)
 					if id == "A015" and MatchState.hasCollab(me, "C028") then maxUses += 1
 					elseif id == "A073" and MatchState.hasCollab(me, "C005") then maxUses += 1
 					elseif id == "A076" and MatchState.hasCollab(me, "C017") then maxUses += 1
-					elseif id == "A078" and MatchState.hasCollab(me, "C029") then maxUses += 1 end
+					elseif id == "A078" and MatchState.hasCollab(me, "C029") then maxUses += 1
+					elseif id == "A102" and MatchState.hasCollab(me, "C042") then maxUses += 1 end
 					manualRem[id] = math.max(0, maxUses - (me.roundUses[id] or 0))
 					usedMap[id] = me.turnManualUsed[id] == self.turnId or manualRem[id] <= 0
 				end
@@ -160,9 +164,21 @@ return function(C, Rules)
 				local def = C.byId[me.tempAugment]
 				if def and def.kind ~= "passive" then
 					local maxUses = def.limit.max or 1
+					if me.tempAugment == "A102" and MatchState.hasCollab(me, "C042") then maxUses += 1 end
 					manualRem[me.tempAugment] = math.max(0, maxUses - (me.roundUses[me.tempAugment] or 0))
 					usedMap[me.tempAugment] = me.turnManualUsed[me.tempAugment] == self.turnId or manualRem[me.tempAugment] <= 0
 				end
+			end
+		end
+
+		local goldActionRem = {}
+		if me then
+			for _, act in ipairs(C.goldActions or {}) do
+				local used = me.roundUses["gold_" .. act.id] or 0
+				goldActionRem[act.id] = {
+					rem = math.max(0, (act.max or 1) - used),
+					cost = EffectQueue.goldActionCost(self, me, act.id),
+				}
 			end
 		end
 
@@ -192,11 +208,19 @@ return function(C, Rules)
 			offer = offerView,
 			freeRerolls = if me then me.freeRerolls else 0,
 			rerollCost = C.rerollCost,
+			shopItemsBought = if me then table.clone(me.shopItemsBought or {}) else {},
+			goldActionRem = goldActionRem,
 			pendingFreeOffers = if me then table.clone(me.pendingFreeOffers) else {},
 			pendingFreeConvert = if me then me.pendingFreeConvert else 0,
 			pendingHalfConvert = if me then me.pendingHalfConvert else 0,
+			pendingScryTokens = if me then (me.pendingScryTokens or 0) else 0,
 			retryActive = if me then me.retryActive else false,
 			pendingDrawPick = if me and me.pendingDrawPick then table.clone(me.pendingDrawPick) else nil,
+			pendingDrawMeta = if me and me.pendingDrawPickMeta then {
+				source = me.pendingDrawPickMeta.source,
+				title = me.pendingDrawPickMeta.title,
+				endTurn = me.pendingDrawPickMeta.endTurn,
+			} else nil,
 			turnEdited = if me then me.turnEdited else false,
 			selectedTarget = if me then (me.selectedTarget or MatchState.defaultTarget(self, seat)) else nil,
 			manualRem = manualRem,

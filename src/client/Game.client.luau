@@ -118,15 +118,15 @@ end
 
 -- Allow planning melds during opponents' turns too!
 local function canPlan()
-	return s ~= nil and s.phase == "turn" and me ~= nil and not (myTurn() and s.pendingDrawPick)
+	return s ~= nil and s.phase == "turn" and me ~= nil and not s.pendingDrawPick
 end
 
--- Allow manual augments & conversions off-turn too!
+-- Allow manual augments, conversions, and gold tactical actions off-turn too!
 local function canUseManual()
-	if not s or s.phase ~= "turn" or not me then
+	if not s or s.phase ~= "turn" or not me or s.pendingDrawPick then
 		return false
 	end
-	if myTurn() and (s.isExtraTurn or s.turnEdited or s.retryActive or s.pendingDrawPick) then
+	if myTurn() and (s.isExtraTurn or s.turnEdited or s.retryActive) then
 		return false
 	end
 	return true
@@ -1172,12 +1172,14 @@ end
 
 local function drawRail(parent, x, y, w, h)
 	local active = myTurn()
+	local canGold = canUseManual()
 	local card = box(parent, x, y, w, h, c.base, 18)
 	K.stroke(card, c.edge, 1, 0.52)
 	text(card, 16, 8, 150, 28, "최근 기록", 15, c.sub)
 	text(card, w - 125, 8, 110, 28, "더미 " .. s.pile .. "장", 14, c.dim, "right")
 	if not port then
-		local room = h - (if active then 166 else 44)
+		local reserve = if active then 214 else 102
+		local room = h - reserve
 		local num = math.clamp(math.floor(room / 24), 1, 7)
 		for i = 1, num do
 			if s.history[i] then
@@ -1187,36 +1189,44 @@ local function drawRail(parent, x, y, w, h)
 			end
 		end
 	end
-	if not active then
-		if not port then
-			box(card, 14, h - 42, w - 28, 1, c.edge)
-			text(card, 14, h - 36, w - 28, 28, "내 턴 전 미리 구상·증강 가능", 12, c.accent, "center")
+	if me then
+		local goldLabel = "⚡ 골드 전술 (" .. me.gold .. "G)" .. (if (s.pendingScryTokens or 0) > 0 then " · 탐색" .. s.pendingScryTokens else "")
+		local gy = if port then 38 else (if active then h - 190 else h - 94)
+		local gx = if port then 12 else 16
+		local gw = if port then math.floor((w - 34) * 0.52) else w - 32
+		btn(card, gx, gy, gw, 44, goldLabel, if canGold then "primary" else "quiet", if canGold then function() Audio.play("click"); show("gold") end else nil, 13)
+		if not port and not active then
+			text(card, 14, h - 42, w - 28, 30, "내 턴 전 미리 구상·증강·골드 전술 가능 (B)", 11, c.accent, "center")
 		end
+	end
+	if not active then
 		return
 	end
-	local top = if port then 34 else h - 140
-	box(card, 14, top - 6, w - 28, 1, c.edge)
+	local top = if port then 38 else h - 140
+	if not port then
+		box(card, 14, top - 4, w - 28, 1, c.edge)
+	end
+	local rx = if port then (math.floor((w - 34) * 0.52) + 22) else 16
+	local rw = if port then (w - rx - 12) else w - 32
 	if s.pendingDrawPick then
-		text(card, 16, top, w - 32, 26, "행운의 뽑기: 1장 선택", 15, c.gold)
-		for i, id in ipairs(s.pendingDrawPick) do
-			K.tile(card, 18 + (i - 1) * 76, top + 30, 62, 78, tiles[id], function()
-				Audio.play("draw")
-				send("pickDraw", { pick = i })
-			end)
-		end
+		text(card, rx, top + 6, rw, 56, "중앙 화면에서\n탐색 패를 선택하세요", 13, c.gold, "center", "bold", true)
 	elseif s.retryActive then
-		text(card, 16, top, w - 32, 26, "재시도 중 (남은 시간 배치 가능)", 14, c.gold)
-		btn(card, 16, top + 34, w - 32, 48, "턴 넘기기 (재시도 종료)", "secondary", function()
+		if not port then
+			text(card, rx, top + 2, rw, 24, "재시도 중 (남은 시간 배치 가능)", 13, c.gold)
+		end
+		btn(card, rx, if port then top else top + 32, rw, 46, "턴 넘기기 (재시도 종료)", "secondary", function()
 			Audio.play("click")
 			send("endRetry")
-		end, 15)
+		end, 14)
 	else
 		local label = if s.pile > 0 then "패 먹기 (턴 넘기기)" else "턴 넘기기 (더미 소진)"
-		btn(card, 16, top + 12, w - 32, 54, label, if s.pile > 0 then "secondary" else "quiet", function()
+		btn(card, rx, if port then top else top + 12, rw, if port then 44 else 52, label, if s.pile > 0 then "secondary" else "quiet", function()
 			Audio.play("draw")
 			send("draw")
-		end, 16)
-		text(card, 16, top + 72, w - 32, 48, "누르면 즉시 패를 1장 먹고 다음 사람으로 넘어갑니다. (단축키 P)", 12, c.dim, nil, "regular", true)
+		end, if port then 13 else 15)
+		if not port then
+			text(card, rx, top + 70, rw, 48, "누르면 즉시 패를 1장 먹고 넘어갑니다. (P) · 골드 전술 (B)", 11, c.dim, nil, "regular", true)
+		end
 	end
 end
 
@@ -1347,6 +1357,7 @@ local function rack(parent, x, y, w, h, check, selection)
 	local extraInfo = ""
 	if (s.pendingFreeConvert or 0) > 0 then extraInfo ..= "자유변환 " .. s.pendingFreeConvert .. "  " end
 	if (s.pendingHalfConvert or 0) > 0 then extraInfo ..= "반자유변환 " .. s.pendingHalfConvert .. "  " end
+	if (s.pendingScryTokens or 0) > 0 then extraInfo ..= "탐색권 " .. s.pendingScryTokens .. "  " end
 	if extraInfo == "" then
 		extraInfo = if selection > 0 then selection .. "장 선택 · 테이블로 드래그" elseif #me.names > 0 then table.concat(me.names, " · ") else "증강 " .. #me.build .. "개 · 우클릭 자동 붙이기"
 	end
@@ -1494,6 +1505,12 @@ local function cardView(v, w, h, o, isDraft)
 	local catName = C.categories[card.category] or ""
 	local kindTag = if card.kind == "passive" then "자동" else "수동"
 	local syn = buildSynergyTexts(id, o.collabHint)
+	local m = Layout.cardMetrics(w, h, port, syn ~= nil)
+
+	-- Wrap ALL foreground card content in ZIndex 3 so sheen/trim stay cleanly behind text & emblems!
+	local content = box(v, 0, 0, w, h, nil)
+	content.ZIndex = 3
+	content.ClipsDescendants = true
 
 	local atCap = me and #me.build >= C.limit
 	local cost = if isDraft then 0 else o.cost
@@ -1514,57 +1531,59 @@ local function cardView(v, w, h, o, isDraft)
 	end
 	local style = if isDraft or cost == 0 then "primary" else ({ "secondary", "primary", "ability", "red" })[t]
 
-	if port then
-		local iconSize = math.min(72, h - 76)
-		local tx = iconSize + 20
-		K.emblem(v, 10, 14, iconSize, card, accent)
-		K.pill(v, tx, 10, 96, 22, C.tierCodes[t] .. " · " .. catName, accent, 11)
-		text(v, tx + 104, 10, w - tx - 114, 22, kindTag .. " | " .. (card.condition or ""), 11, c.sub)
-		text(v, tx, 34, w - tx - 148, 26, card.name, 19, c.white)
-		text(v, tx, 60, w - tx - 148, math.max(38, h - 130), card.desc, 12, c.sub, nil, "regular", true)
-		if syn then
-			local sy = h - 62
-			local sbox = K.hit(v, 10, sy, w - 160, 52, function() openRecipes(id) end, 9)
-			sbox.BackgroundColor3 = if syn.hot then c.gold:Lerp(c.deep, 0.78) else c.deep
-			sbox.BackgroundTransparency = 0.2
-			K.stroke(sbox, syn.accent, 1.2, 0.25)
-			text(sbox, 8, 2, w - 176, 17, syn.header, 11, syn.accent, "left", "bold")
-			text(sbox, 8, 19, w - 176, 30, syn.reqs .. " → " .. syn.desc, 10, c.sub, "left", "regular", true)
-		end
-		btn(v, w - 140, h - 58, 128, 48, actionLabel, style, onAct, 14)
-		return
+	local pillW = math.min(112, math.max(82, math.floor(w * 0.38)))
+	K.pill(content, if port then m.icon.x + m.icon.w + 10 else 12, 10, pillW, 22, C.tierCodes[t] .. " · " .. catName, accent, 11)
+
+	if not isDraft then
+		local locked = o.locked == true
+		local lockBtn = btn(content, w - 66, 9, 54, 22, if locked then "🔒잠김" else "잠금", if locked then "primary" else "quiet", function()
+			Audio.play("click")
+			send("toggleLock", { slot = o.slot })
+		end, 10)
+		lockBtn.ZIndex = 4
+		text(content, w - 118, 10, 48, 22, kindTag, 11, c.sub, "right")
+	else
+		text(content, w - 116, 10, 104, 22, kindTag .. " · " .. (if card.kind == "passive" then "자동" else "수동"), 11, c.sub, "right")
 	end
 
-	-- Desktop rich card with dedicated collab synergy box!
-	local iconSize = math.max(48, math.min(82, h - 340))
-	K.pill(v, 14, 12, 112, 24, C.tierCodes[t] .. " · " .. catName, accent, 12)
-	text(v, w - 138, 12, 124, 24, kindTag .. " · " .. (if card.kind == "passive" then "자동 발동" else "수동 버튼"), 12, c.sub, "right")
-	K.emblem(v, (w - iconSize) / 2, 40, iconSize, card, accent)
-	local titleY = 44 + iconSize
-	text(v, 12, titleY, w - 24, 30, card.name, if compact then 20 else 22, c.white, "center", "display")
-	text(v, 16, titleY + 30, w - 32, 20, "발동 조건: " .. (card.condition or ""), 12, accent, "center", "bold")
+	K.emblem(content, m.icon.x, m.icon.y, m.icon.w, card, accent)
+	local titleAlign = if m.compactHead then "left" else "center"
+	local titleSize = if port then 18 elseif m.compactHead then 16 elseif compact then 19 else 21
+	text(content, m.title.x, m.title.y, m.title.w, m.title.h, card.name, titleSize, c.white, titleAlign, "display")
+	if not port then
+		local condLbl = text(content, m.cond.x, m.cond.y, m.cond.w, m.cond.h, card.condition or "", 11, accent, titleAlign, "bold")
+		condLbl.TextTruncate = Enum.TextTruncate.AtEnd
+	else
+		local condLbl = text(content, m.cond.x, m.cond.y, m.cond.w, m.cond.h, card.condition or "", 11, accent, "left", "regular")
+		condLbl.TextTruncate = Enum.TextTruncate.AtEnd
+	end
 
-	local synH = 98
-	local btnY = h - 56
-	local synY = btnY - synH - 8
-	local descY = titleY + 52
-	local descH = math.max(54, synY - descY - 6)
-	text(v, 18, descY, w - 36, descH, card.desc, 13, c.white, "center", "regular", true)
+	local descBox = box(content, m.desc.x, m.desc.y, m.desc.w, m.desc.h, nil)
+	descBox.ClipsDescendants = true
+	local descLbl = text(descBox, 0, 0, m.desc.w, m.desc.h, card.desc, m.descFontSize, c.white, if port or m.compactHead then "left" else "center", "regular", true)
+	descLbl.TextYAlignment = if port or m.compactHead then Enum.TextYAlignment.Top else Enum.TextYAlignment.Center
 
-	local sbox = K.hit(v, 14, synY, w - 28, synH, function() openRecipes(id) end, 10)
+	local sbox = K.hit(content, m.syn.x, m.syn.y, m.syn.w, m.syn.h, if syn then function() openRecipes(id) end else nil, 9)
+	sbox.ClipsDescendants = true
 	sbox.BackgroundColor3 = if syn and syn.hot then c.gold:Lerp(c.deep, 0.78) else c.deep
 	sbox.BackgroundTransparency = 0.22
 	if syn then
 		K.stroke(sbox, syn.accent, if syn.hot then 1.8 else 1.2, 0.18)
-		text(sbox, 10, 6, w - 48, 20, syn.header, 12, syn.accent, "left", "display")
-		text(sbox, 10, 26, w - 48, 18, syn.reqs, 11, c.white, "left", "bold")
-		text(sbox, 10, 46, w - 48, 46, syn.desc, 11, c.sub, "left", "regular", true)
+		text(sbox, 8, 3, m.syn.w - 16, 16, syn.header, m.synFontSize, syn.accent, "left", "display")
+		if port or m.syn.h < 68 then
+			local detail = text(sbox, 8, 19, m.syn.w - 16, m.syn.h - 22, syn.reqs .. " → " .. syn.desc, m.synFontSize, c.sub, "left", "regular", true)
+			detail.TextYAlignment = Enum.TextYAlignment.Top
+		else
+			text(sbox, 8, 20, m.syn.w - 16, 16, syn.reqs, m.synFontSize, c.white, "left", "bold")
+			local detail = text(sbox, 8, 38, m.syn.w - 16, m.syn.h - 42, syn.desc, m.synFontSize, c.sub, "left", "regular", true)
+			detail.TextYAlignment = Enum.TextYAlignment.Top
+		end
 	else
 		K.stroke(sbox, c.edge, 1, 0.55)
-		text(sbox, 10, 0, w - 48, synH, "독립 효과 (연계 콜라보 없음)", 13, c.dim, "center")
+		text(sbox, 6, 0, m.syn.w - 12, m.syn.h, "독립 효과 (콜라보 없음)", if m.syn.h < 40 then 11 else 12, c.dim, "center")
 	end
 
-	btn(v, 16, btnY, w - 32, 46, actionLabel, style, onAct, 16)
+	btn(content, m.btn.x, m.btn.y, m.btn.w, m.btn.h, actionLabel, style, onAct, if port or m.btn.h < 40 then 13 else 15)
 end
 
 local function resultRows(y, h)
@@ -1620,44 +1639,152 @@ local function market()
 		text(page, P, y, w, 40, title, 28, c.white, "center")
 		text(page, P, y + 38, w, 24, "선택 완료 " .. doneCnt .. "/" .. totalCnt .. "명 · 모두 선택하면 즉시 진행 · 시간 초과 시 첫 후보", 14, c.accent, "center")
 		y += 68
-	else
-		text(page, P, y, w * 0.5, 40, "상점  ·  " .. me.gold .. "G", 24, c.gold)
-		text(page, P + w * 0.35, y, w * 0.65, 40, "준비 " .. doneCnt .. "/" .. totalCnt .. "명 · 보유 " .. #me.build .. "/" .. C.limit .. " · 금고 " .. me.vault .. "단계", 15, c.sub, "right")
-		y += 44
-		if s.pendingFreeOffers and #s.pendingFreeOffers > 0 then
-			local fo = s.pendingFreeOffers[1]
-			local fdef = C.byId[fo.id]
-			btn(page, P, y, w, 34, "무료 증강 대기: " .. fdef.name .. " (상한 교체/거절 클릭)", "primary", function()
-				triggerReplace("claimFree", nil, fo.id, true)
-			end, 14)
-			y += 40
+		local foot = 52
+		local ch = if port then math.floor((H - foot - y - 24) / 3) else math.min(500, H - foot - y)
+		local cw = if port then w else (w - 32) / 3
+		for i = 1, 3 do
+			local o = s.offer[i]
+			local v = box(page, P + (if port then 0 else (i - 1) * (cw + 16)), y + (if port then (i - 1) * (ch + 12) else 0), cw, ch, c.base, 20)
+			if o and o ~= false then
+				cardView(v, cw, ch, o, true)
+			else
+				text(v, 0, 0, cw, ch, "선택 완료", 20, c.dim, "center")
+			end
+			glide(v, i)
 		end
-	end
-	local foot = if isDraft then 52 else 74
-	local ch = if port then math.floor((H - foot - y - 24) / 3) else math.min(500, H - foot - y)
-	local cw = if port then w else (w - 32) / 3
-	for i = 1, 3 do
-		local o = s.offer[i]
-		local v = box(page, P + (if port then 0 else (i - 1) * (cw + 16)), y + (if port then (i - 1) * (ch + 12) else 0), cw, ch, c.base, 20)
-		if o and o ~= false then
-			cardView(v, cw, ch, o, isDraft)
-		else
-			text(v, 0, 0, cw, ch, "구매 완료", 20, c.dim, "center")
-		end
-		glide(v, i)
-	end
-	if isDraft then
 		if s.phase == "round_draft" and #me.build >= C.limit then
 			btn(page, W / 2 - 110, H - 46, 220, 38, "건너뛰기", "quiet", function() Audio.play("click"); send("skip") end, 15)
 		end
 		return
 	end
-	local yy = H - foot + 10
-	local bw = math.floor((w - 24) * 0.30)
+
+	-- Active 4-slot Shop + Consumables + Sell + Lock!
+	text(page, P, y, w * 0.45, 38, "상점  ·  " .. me.gold .. "G", 24, c.gold)
+	text(page, P + w * 0.35, y, w * 0.65, 38, "준비 " .. doneCnt .. "/" .. totalCnt .. "명 · 보유 " .. #me.build .. "/" .. C.limit .. " · 금고 " .. me.vault .. "단계", 14, c.sub, "right")
+	y += 42
+	if s.pendingFreeOffers and #s.pendingFreeOffers > 0 then
+		local fo = s.pendingFreeOffers[1]
+		local fdef = C.byId[fo.id]
+		btn(page, P, y, w, 34, "무료 증강 대기: " .. fdef.name .. " (상한 교체/거절 클릭)", "primary", function()
+			triggerReplace("claimFree", nil, fo.id, true)
+		end, 14)
+		y += 40
+	end
+
+	local slotCount = C.shopSlots or 4
+	local itemBarH = 46
+	local foot = 126
+	if port then
+		local listH = math.max(200, H - foot - y - 6)
+		local ch = 196
+		local area = K.scroll(page, P, y, w, listH, slotCount * (ch + 10) + 4, positions, "shop")
+		for i = 1, slotCount do
+			local o = s.offer[i]
+			local v = box(area, 0, (i - 1) * (ch + 10), w - 6, ch, c.base, 18)
+			if o and o ~= false then
+				cardView(v, w - 6, ch, o, false)
+			else
+				text(v, 0, 0, w - 6, ch, "구매 완료", 18, c.dim, "center")
+			end
+		end
+	else
+		local gap = 12
+		local ch = math.min(500, H - foot - y)
+		local cw = math.floor((w - gap * (slotCount - 1)) / slotCount)
+		for i = 1, slotCount do
+			local o = s.offer[i]
+			local v = box(page, P + (i - 1) * (cw + gap), y, cw, ch, c.base, 20)
+			if o and o ~= false then
+				cardView(v, cw, ch, o, false)
+			else
+				text(v, 0, 0, cw, ch, "구매 완료", 18, c.dim, "center")
+			end
+			glide(v, i)
+		end
+	end
+
+	-- Consumable Shop Item Bar (4 items)
+	local itemY = H - 118
+	local items = C.shopItems or {}
+	if #items > 0 then
+		local iw = math.floor((w - 8 * (#items - 1)) / #items)
+		for idx, it in ipairs(items) do
+			local bought = s.shopItemsBought and s.shopItemsBought[it.id] == true
+			local afford = me.gold >= it.cost
+			local capTxt = if bought then it.name .. " ✓" else it.name .. " (" .. it.cost .. "G)"
+			local style = if bought then "quiet" elseif it.id == "pack" then "ability" elseif afford then "rune" else "quiet"
+			btn(page, P + (idx - 1) * (iw + 8), itemY, iw, itemBarH, capTxt, style, if not bought and afford then function()
+				if it.id == "pack" and #me.build >= C.limit then
+					pendingReplace = { op = "buyItem", item = "pack", augId = nil, accept = true }
+					show("replace")
+				else
+					Audio.play("shopBuy")
+					send("buyItem", { item = it.id })
+				end
+			end else nil, if port then 11 else 13)
+		end
+	end
+
+	-- Bottom 4-button action bar
+	local yy = H - 62
 	local rr = if (s.freeRerolls or 0) > 0 then "무료 " .. s.freeRerolls .. "회" else C.rerollCost .. "G"
-	btn(page, P, yy, bw, 50, "리롤 (" .. rr .. ")", "secondary", if (s.freeRerolls or 0) > 0 or me.gold >= C.rerollCost then function() Audio.play("reroll"); send("reroll") end else nil, 16)
-	btn(page, P + bw + 12, yy, bw, 50, "내 콜라보 (" .. #me.combos .. ")", "ability", function() openRecipes() end, 16)
-	btn(page, P + 2 * bw + 24, yy, w - 2 * bw - 24, 50, "준비 완료 →", "primary", function() Audio.play("click"); send("ready") end, 18)
+	local bw1 = math.floor((w - 30) * 0.24)
+	local bw2 = math.floor((w - 30) * 0.22)
+	local bw3 = math.floor((w - 30) * 0.22)
+	local bw4 = w - bw1 - bw2 - bw3 - 30
+	btn(page, P, yy, bw1, 50, "리롤 (" .. rr .. ")", "secondary", if (s.freeRerolls or 0) > 0 or me.gold >= C.rerollCost then function() Audio.play("reroll"); send("reroll") end else nil, if port then 12 else 15)
+	btn(page, P + bw1 + 10, yy, bw2, 50, "증강 판매 (+G)", "red", if #me.build > 0 then function() Audio.play("click"); show("sell") end else nil, if port then 12 else 15)
+	btn(page, P + bw1 + bw2 + 20, yy, bw3, 50, "내 콜라보 (" .. #me.combos .. ")", "ability", function() openRecipes() end, if port then 12 else 15)
+	btn(page, P + bw1 + bw2 + bw3 + 30, yy, bw4, 50, "준비 완료 →", "primary", function() Audio.play("click"); send("ready") end, if port then 14 else 17)
+end
+
+-- Big centered Tile Discovery Overlay for 2-5 tile peek-and-pick (on-turn & off-turn!).
+local function drawPickOverlay()
+	if not s or s.phase ~= "turn" or not s.pendingDrawPick or #s.pendingDrawPick == 0 then
+		return
+	end
+	local count = #s.pendingDrawPick
+	local dimBg = box(page, 0, 0, W, H, c.deep)
+	dimBg.BackgroundTransparency = 0.26
+	dimBg.Active = true
+	dimBg.ZIndex = 22
+
+	local tw = if port then 76 else 88
+	local th = if port then 98 else 114
+	local gap = if port then 12 else 18
+	local pw = math.min(W - 32, math.max(420, count * (tw + gap) + 56))
+	local ph = if port then 266 else 284
+	local px = (W - pw) * 0.5
+	local py = (H - ph) * 0.5
+
+	local panel = box(dimBg, px, py, pw, ph, c.base, 22)
+	panel.ZIndex = 23
+	K.grad(panel, hex("442468"), hex("1A0B30"), 75)
+	K.stroke(panel, c.gold, 2.4, 0.04)
+	K.trim(panel, pw, ph, c.accent)
+
+	local heading = (s.pendingDrawMeta and s.pendingDrawMeta.title) or "패 탐색: 원하는 1장을 선택하세요"
+	text(panel, 18, 18, pw - 36, 34, heading, if port then 19 else 22, c.gold, "center", "display").ZIndex = 24
+	text(panel, 18, 52, pw - 36, 22, "원하는 타일 1장을 클릭하세요 · 나머지는 더미로 돌아갑니다", 13, c.sub, "center").ZIndex = 24
+
+	local rowW = count * tw + (count - 1) * gap
+	local sx = (pw - rowW) * 0.5
+	local ty = 90
+	for i, tid in ipairs(s.pendingDrawPick) do
+		local t = tiles[tid]
+		if t then
+			local b = K.tile(panel, sx + (i - 1) * (tw + gap), ty, tw, th, t, function()
+				Audio.play("draw")
+				send("pickDraw", { pick = i })
+			end, false, true, false)
+			b.ZIndex = 24
+			local lbl = btn(panel, sx + (i - 1) * (tw + gap), ty + th + 12, tw, 30, "선택", "primary", function()
+				Audio.play("draw")
+				send("pickDraw", { pick = i })
+			end, 13)
+			lbl.ZIndex = 24
+		end
+	end
 end
 
 local tips = {
@@ -1665,11 +1792,12 @@ local tips = {
 	{ "자유 패 조작", "타일(또는 왼쪽 ⋮⋮ 손잡이로 조합 전체)을 끌어 빈 테이블·다른 조합·손패로 자유롭게 이동하세요! 우클릭 시 손패는 자동 붙이기/내려놓기, 테이블 타일은 복귀·떼어놓기." },
 	{ "떼기/쪼개기", "4장 이상 조합의 가운데 타일 1장을 선택하고 X(또는 떼기/쪼개기)를 누르면 두 묶음으로 쪼개집니다. 1~2장 임시 배치는 주황색 '작업 중'으로 표시됩니다." },
 	{ "타이머", "증강 선택/상점 각 " .. C.draftSeconds .. "초(모두 완료 시 즉시 진행). 플레이어 턴 " .. C.turnSeconds .. "초(패 먹기/턴 넘기기 시 즉시 다음 턴). 판 전체 " .. C.roundSeconds .. "초." },
-	{ "미리 구상/증강", "내 턴이 아니어도 손패를 미리 묶어 구상하고, 수동 증강·변환권을 미리 사용할 수 있습니다! (확정 제출·패 먹기만 내 턴)" },
-	{ "조커/특수", "일반 조합당 조커 최대 1개·실제 타일 2개 이상. 특수 조합은 카드 설명의 예시대로 구성하며 생성자만 확장할 수 있습니다." },
-	{ "콜라보 시너지", "각 카드 하단 시너지 박스에서 조합 재료와 강화 효과를 바로 확인할 수 있습니다. 클릭하면 도감으로 이동합니다." },
-	{ "오디오/연출", "상단 ♪(배경음악) / 음(효과음) / 연출(흔들림·섬광·이펙트) 버튼으로 각각 토글할 수 있습니다." },
-	{ "단축키", "H 추천 · G 묶기 · X 떼기/쪼개기 · R 손패 복귀 · Z 되돌리기 · A 능력/변환 · P 패 먹기/턴 넘기기 · Enter 제출 · Esc 닫기" },
+	{ "상점 활성화", "4칸 진열, 기본 무료 리롤 1회, 🔒 잠금(리롤·다음 상점 유지), 증강 판매(+G), 하단 소비 아이템 4종(변환권·탐색권·조커·미스터리 팩)을 활용하세요!" },
+	{ "골드 전술 상점", "판 진행 중에도 B(또는 우측 골드 전술 버튼)로 3장 탐색 교체·반자유 변환권·긴급 방어막·미니 폭탄·황금 조커 연성을 즉시 사용할 수 있습니다. (내 턴 아니어도 가능)" },
+	{ "패 탐색(보고 고르기)", "삼지선다·타일 교체 탐색·색상 탐색기·운명의 서고 발동 시 중앙에 3~5장 선택창이 열리며 원하는 1장을 골라 가져옵니다." },
+	{ "미리 구상/증강", "내 턴이 아니어도 손패를 미리 묶어 구상하고, 수동 증강·변환권·골드 전술을 미리 사용할 수 있습니다! (확정 제출·패 먹기만 내 턴)" },
+	{ "조커/특수", "일반 조합당 조커 최대 1개·실제 타일 2개 이상. 색맹·평행세계·무한 순환·2장 콤보 등 강력한 규칙 파괴는 초월(X) 등급입니다." },
+	{ "단축키", "H 추천 · G 묶기 · X 떼기/쪼개기 · R 손패 복귀 · Z 되돌리기 · A 능력/변환 · B 골드 전술 · P 패 먹기 · Enter 제출 · Esc 닫기" },
 }
 
 local function startCast(id, mode)
@@ -1742,9 +1870,10 @@ end
 
 local function replaceView(v, w, h)
 	if not pendingReplace then return end
-	local newDef = C.byId[pendingReplace.augId]
+	local newDef = if pendingReplace.augId then C.byId[pendingReplace.augId] else nil
+	local newLabel = if newDef then (newDef.name .. " — " .. newDef.desc) else "미스터리 팩 (무작위 새 증강 1개)"
 	text(v, 22, 74, w - 44, 30, "보유 상한(10개): 교체할 기존 증강체 선택 (환불 없음)", 16, c.gold)
-	text(v, 22, 104, w - 44, 24, "새 증강: " .. (newDef and newDef.name or "") .. " — " .. (newDef and newDef.desc or ""), 13, c.sub)
+	text(v, 22, 104, w - 44, 24, "새 증강: " .. newLabel, 13, c.sub)
 	local area = K.scroll(v, 18, 138, w - 36, h - 208, #me.build * 66 + 4, positions, "replace")
 	for i, id in ipairs(me.build) do
 		local def = C.byId[id]
@@ -1756,7 +1885,7 @@ local function replaceView(v, w, h)
 			pendingReplace = nil
 			show(nil)
 			Audio.play("draftPick", newDef and newDef.tier or 2)
-			send(pr.op, { slot = pr.slot, accept = pr.accept, replaceId = id })
+			send(pr.op, { slot = pr.slot, item = pr.item, accept = pr.accept, replaceId = id })
 		end, 14)
 	end
 	if pendingReplace.op == "claimFree" then
@@ -1766,6 +1895,70 @@ local function replaceView(v, w, h)
 			Audio.play("click")
 			send("claimFree", { accept = false })
 		end, 14)
+	end
+end
+
+local function sellView(v, w, h)
+	if not me then return end
+	text(v, 22, 74, w - 44, 28, "보유 증강 판매  ·  현재 " .. me.gold .. "G  (" .. #me.build .. "/" .. C.limit .. ")", 17, c.gold)
+	text(v, 22, 102, w - 44, 22, "판매가: 실버 2G · 골드 3G · 프리즘 6G · 초월 9G (즉시 보상 재획득 불가)", 12, c.sub)
+	local area = K.scroll(v, 18, 134, w - 36, h - 150, #me.build * 80 + 6, positions, "sell")
+	if #me.build == 0 then
+		text(area, 0, 40, w - 52, 40, "판매할 증강체가 없어요.", 16, c.dim, "center")
+		return
+	end
+	for i, id in ipairs(me.build) do
+		local def = C.byId[id]
+		local refund = (C.sellPrices and C.sellPrices[def.tier]) or 2
+		local row = box(area, 4, 4 + (i - 1) * 80, w - 50, 72, c.tile, 12)
+		local accent = K.grades[def.tier]
+		K.emblem(row, 8, 10, 52, def, accent)
+		text(row, 70, 8, 200, 26, def.name .. " (" .. C.tierCodes[def.tier] .. ")", 15, accent)
+		text(row, 70, 36, 200, 20, C.categories[def.category] or "", 11, c.dim)
+		text(row, 272, 6, w - 438, 60, def.desc, 11, c.sub, nil, "regular", true)
+		btn(row, w - 158, 16, 98, 40, "+" .. refund .. "G 판매", "primary", function()
+			Audio.play("gold")
+			send("sell", { id = id })
+		end, 13)
+	end
+end
+
+local function goldShopView(v, w, h)
+	if not me then return end
+	local canUse = canUseManual()
+	local discTxt = if activeCombos.C043 then " · 황금 백화점 -2G 할인!" elseif owned.A105 then " · 전술 보급상 -1G 할인!" else ""
+	text(v, 22, 74, w - 44, 28, "보유 골드: " .. me.gold .. "G" .. discTxt, 19, c.gold, "left", "display")
+	text(v, 22, 104, w - 44, 22, "내 턴이 아니어도 사용 가능! (단축키 B · 최소 비용 1G)", 12, c.sub)
+	local yOff = 136
+	if (s.pendingScryTokens or 0) > 0 then
+		btn(v, 22, yOff, w - 44, 44, "무료 3장 탐색권 사용 (보유 " .. s.pendingScryTokens .. "장) — 더미 3장 보고 1장 교체", "rune", if canUse then function()
+			startCast(nil, "gold_scry_token")
+		end else nil, 14)
+		yOff += 54
+	end
+	local acts = C.goldActions or {}
+	local rowH = 82
+	local area = K.scroll(v, 18, yOff, w - 36, h - yOff - 16, #acts * rowH + 6, positions, "goldShop")
+	for i, act in ipairs(acts) do
+		local info = s.goldActionRem and s.goldActionRem[act.id]
+		local rem = if info then info.rem else (act.max or 1)
+		local cost = if info then info.cost else act.cost
+		local ok = canUse and rem > 0 and me.gold >= cost
+		local row = box(area, 4, 4 + (i - 1) * rowH, w - 50, rowH - 8, if ok then c.tile else c.deep, 12)
+		K.stroke(row, if ok then c.gold else c.edge, if ok then 1.6 else 1, 0.3)
+		text(row, 16, 8, 250, 26, act.name, 16, if ok then c.accent else c.dim, "left", "display")
+		text(row, 16, 36, 250, 22, "이번 판 남은 횟수: " .. rem .. "/" .. (act.max or 1), 12, if rem > 0 then c.sub else c.danger)
+		text(row, 264, 10, w - 454, 54, act.desc, 12, c.sub, nil, "regular", true)
+		local lbl = if rem <= 0 then "완료" elseif me.gold < cost then cost .. "G 부족" else cost .. "G 사용"
+		btn(row, w - 180, 16, 120, 42, lbl, if ok then "primary" else "quiet", if ok then function()
+			if act.kind == "instant" then
+				show(nil)
+				Audio.play("gold")
+				send("goldAction", { kind = act.id })
+			else
+				startCast(nil, "gold_" .. act.id)
+			end
+		end else nil, 14)
 	end
 end
 
@@ -1801,18 +1994,44 @@ end
 
 local function castView(v, w, h)
 	local card = if skill then C.byId[skill] else nil
-	local kind = if castMode == "free" then "manual_free" elseif castMode == "half" then "manual_half" else (card and card.kind)
-	text(v, 22, 74, w - 44, 30, if card then card.name else (if castMode == "free" then "자유 변환권" else "반자유 변환권"), 22, c.accent)
-	text(v, 22, 106, w - 44, 36, if card then card.desc else "손패 일반 타일 1개의 숫자/색 변경 (내 턴 아니어도 사용 가능)", 14, c.sub, nil, "regular", true)
+	local isGoldMode = castMode ~= nil and string.sub(castMode, 1, 5) == "gold_"
+	local goldKind = if isGoldMode then string.sub(castMode, 6) else nil
+	local kind = if castMode == "free" then "manual_free"
+		elseif castMode == "half" then "manual_half"
+		elseif isGoldMode then castMode
+		else (card and card.kind)
+
+	local heading, subDesc
+	if card then
+		heading, subDesc = card.name, card.desc
+	elseif castMode == "free" then
+		heading, subDesc = "자유 변환권", "손패 일반 타일 1개의 숫자와 색을 모두 변경 (내 턴 아니어도 사용 가능)"
+	elseif castMode == "half" then
+		heading, subDesc = "반자유 변환권", "손패 일반 타일 1개의 숫자 또는 색 중 하나 변경 (내 턴 아니어도 사용 가능)"
+	elseif castMode == "gold_scry_token" then
+		heading, subDesc = "3장 탐색권", "교체할 일반 손패 1장을 고르면 더미 3장 중 원하는 1장을 골라 바꿉니다."
+	elseif castMode == "gold_scry" then
+		heading, subDesc = "타일 3장 탐색 교체", "교체할 일반 손패 1장을 고르면 더미 3장 중 원하는 1장을 골라 바꿉니다."
+	elseif castMode == "gold_joker" then
+		heading, subDesc = "황금 조커 연성", "조커로 바꿀 일반 손패 1장을 선택하세요."
+	elseif castMode == "gold_bomb" then
+		heading, subDesc = "미니 폭탄 투척", "타일 2장 공격을 보낼 상대 표적을 선택하세요."
+	else
+		heading, subDesc = "능력 발동", ""
+	end
+	text(v, 22, 74, w - 44, 30, heading, 22, c.accent)
+	text(v, 22, 106, w - 44, 36, subDesc, 14, c.sub, nil, "regular", true)
 
 	local maxTilePick = if kind == "manual_exchange" or kind == "manual_twin" or kind == "manual_omni_copy" then 2
 		elseif kind == "manual_color3" or kind == "manual_num3" then 3
-		elseif kind == "manual_color" or kind == "manual_delta" or kind == "manual_half" or kind == "manual_free" or kind == "manual_joker_copy" then 1
+		elseif kind == "manual_color" or kind == "manual_delta" or kind == "manual_half" or kind == "manual_free"
+			or kind == "manual_joker_copy" or kind == "manual_scry_swap" or kind == "manual_scry_color"
+			or kind == "manual_mirror" or kind == "gold_scry" or kind == "gold_scry_token" or kind == "gold_joker" then 1
 		else 0
-	local needsColor = kind == "manual_color" or kind == "manual_color3" or kind == "manual_free" or kind == "manual_half"
+	local needsColor = kind == "manual_color" or kind == "manual_color3" or kind == "manual_free" or kind == "manual_half" or kind == "manual_scry_color"
 	local needsNum = kind == "manual_num3" or kind == "manual_free" or kind == "manual_half" or kind == "manual_twin"
 	local needsDelta = kind == "manual_delta"
-	local needsTarget = kind == "manual_target"
+	local needsTarget = kind == "manual_target" or kind == "gold_bomb"
 	local needsRef = kind == "manual_omni_copy"
 
 	if needsTarget then
@@ -1892,10 +2111,17 @@ local function castView(v, w, h)
 		and (maxTilePick == 0 or #chosenTiles == maxTilePick)
 		and (not needsRef or refTile ~= nil)
 
-	btn(v, 22, h - 74, 150, 50, "뒤로", "quiet", function() Audio.play("click"); show("skills") end, 16)
+	btn(v, 22, h - 74, 150, 50, "뒤로", "quiet", function() Audio.play("click"); show(if isGoldMode then "gold" else "skills") end, 16)
 	btn(v, 186, h - 74, w - 208, 50, if readyCast then "발동 (롤백 불가)" else "선택 완료 필요", "ability", if readyCast then function()
 		local payload = {}
-		if castMode then
+		if isGoldMode then
+			payload.kind = goldKind
+			payload.tile = chosenTiles[1]
+			payload.target = target
+			show(nil)
+			Audio.play(if goldKind == "bomb" then "attack" elseif goldKind == "joker" then "joker" else "gold")
+			send("goldAction", payload)
+		elseif castMode then
 			payload.mode = castMode
 			payload.tile = chosenTiles[1]
 			if castMode == "free" then
@@ -1939,11 +2165,13 @@ show = function(which)
 	K.stroke(v, c.accent, 1.4, 0.37)
 	local title = ({
 		help = "플레이 방법 (v3.0)",
-		combos = "콜라보 도감 (40종)",
+		combos = "콜라보 도감 (" .. #C.combos .. "종)",
 		skills = "내 증강체 · 변환권",
 		cast = "능력 발동",
 		build = "보유 증강체",
 		replace = "증강 교체 (상한 10개)",
+		sell = "증강 판매",
+		gold = "골드 전술 상점",
 	})[which] or ""
 	text(v, 23, 11, w - 248, 45, title, 23, c.white)
 	dialogTimer = text(v, w - 216, 12, 83, 43, "", 19, c.gold, "center")
@@ -1963,6 +2191,10 @@ show = function(which)
 		castView(v, w, h)
 	elseif which == "replace" then
 		replaceView(v, w, h)
+	elseif which == "sell" then
+		sellView(v, w, h)
+	elseif which == "gold" then
+		goldShopView(v, w, h)
 	else
 		buildView(v, w, h)
 	end
@@ -2020,6 +2252,7 @@ render = function()
 		local afterScores = scores()
 		layout.tableTop = augmentStrip(afterScores)
 		redrawBoard()
+		drawPickOverlay()
 	else
 		market()
 	end
@@ -2117,6 +2350,7 @@ Input.InputBegan:Connect(function(input, processed)
 		elseif key == Enum.KeyCode.X then splitOrPeel()
 		elseif key == Enum.KeyCode.R then move(-1)
 		elseif key == Enum.KeyCode.A then Audio.play("click"); show("skills")
+		elseif key == Enum.KeyCode.B and canUseManual() then Audio.play("click"); show("gold")
 		elseif key == Enum.KeyCode.P and myTurn() and not s.pendingDrawPick then
 			Audio.play(if s.retryActive then "click" else "draw")
 			send(if s.retryActive then "endRetry" else "draw")

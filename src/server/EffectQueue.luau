@@ -3,6 +3,7 @@
 
 local MatchState = require("./MatchState")
 local AttackResolver = require("./AttackResolver")
+local ShopService = require("./ShopService")
 
 local EffectQueue = {}
 
@@ -84,6 +85,16 @@ function EffectQueue.onRoundStart(m)
 
 	-- Apply round-start augments & carryover bonuses.
 	for _, p in ipairs(m.players) do
+		-- Promote shop consumable items purchased for this round.
+		if (p.nextRoundHalfConvert or 0) > 0 then
+			p.pendingHalfConvert += p.nextRoundHalfConvert
+			p.nextRoundHalfConvert = 0
+		end
+		if (p.nextRoundScry or 0) > 0 then
+			p.pendingScryTokens += p.nextRoundScry
+			p.nextRoundScry = 0
+		end
+
 		-- A068 운명의 상자: temporary Gold augment from starter pool without instant reward (no collab credit).
 		if p.owned.A068 then
 			local pool = {}
@@ -109,7 +120,7 @@ function EffectQueue.onRoundStart(m)
 			markR1(m, p)
 		end
 
-		-- Carryover bonus jokers (A032 재도전, C033 영원한 2인자).
+		-- Carryover bonus jokers (A032 재도전, C033 영원한 2인자, shop item).
 		if p.nextRoundBonusJoker > 0 then
 			jokerize(m, p, p.nextRoundBonusJoker, "carryover")
 			p.nextRoundBonusJoker = 0
@@ -134,6 +145,19 @@ function EffectQueue.onRoundStart(m)
 			p.pendingHalfConvert += 2
 			markR1(m, p)
 			MatchState.emitAugment(m, "convert", "A079", { seat = p.seat, text = "반자유 변환권 +2 지급" })
+		end
+
+		-- A105 전술 보급상: +3G every round start.
+		if MatchState.hasAugment(p, "A105") then
+			gainGold(m, p, 3, "A105")
+			markR1(m, p)
+		end
+
+		-- C044 전지전능의 눈: +1 free conversion every round start.
+		if MatchState.hasCollab(p, "C044") then
+			p.pendingFreeConvert += 1
+			markR1(m, p)
+			MatchState.emitAugment(m, "convert", "C044", { seat = p.seat, text = "전지전능의 눈 자유 변환권 +1" })
 		end
 	end
 
@@ -258,6 +282,244 @@ function EffectQueue.executeConvert(m, seat, action)
 	return nil
 end
 
+function EffectQueue.openTilePick(m, p, opts)
+	local count = math.max(1, opts.count or 3)
+	if #m.pile == 0 then
+		return false, "더미에 남은 타일이 없어요."
+	end
+	local picked = {}
+	if opts.colorFilter then
+		local kept = {}
+		for i = #m.pile, 1, -1 do
+			local tid = m.pile[i]
+			local t = m.tiles[tid]
+			if #picked < count and t and not t.joker and t.n ~= 0 and t.c == opts.colorFilter then
+				table.insert(picked, tid)
+			else
+				table.insert(kept, tid)
+			end
+		end
+		-- Restore pile order for remaining tiles
+		table.clear(m.pile)
+		for i = #kept, 1, -1 do
+			table.insert(m.pile, kept[i])
+		end
+		if #picked < count and #m.pile > 0 then
+			local extra = m.TilePool.draw(m.pile, count - #picked)
+			for _, tid in ipairs(extra) do
+				table.insert(picked, tid)
+			end
+		end
+	else
+		picked = m.TilePool.draw(m.pile, count)
+	end
+	if #picked == 0 then
+		return false, "더미에 남은 타일이 없어요."
+	end
+
+	-- A104 예언자의 조커 (25%, round 2) / C044 전지전능의 눈 (100%, round 2)
+	local hasJokerAlready = false
+	for _, tid in ipairs(picked) do
+		local t = m.tiles[tid]
+		if t and (t.joker or t.n == 0) then
+			hasJokerAlready = true
+			break
+		end
+	end
+	local tempJokerOrig = nil
+	if not hasJokerAlready then
+		local triggered = nil
+		if MatchState.hasCollab(p, "C044") and (p.roundUses.C044_joker or 0) < 2 then
+			p.roundUses.C044_joker = (p.roundUses.C044_joker or 0) + 1
+			triggered = "C044"
+		elseif MatchState.hasAugment(p, "A104") and (p.roundUses.A104 or 0) < 2 and MatchState.rand(m, 100) <= 25 then
+			MatchState.recordUsed(p, "A104")
+			triggered = "A104"
+		end
+		if triggered then
+			local jIdx = MatchState.rand(m, #picked)
+			local jid = picked[jIdx]
+			local jt = m.tiles[jid]
+			tempJokerOrig = { id = jid, n = jt.n, c = jt.c, joker = jt.joker, converted = jt.converted }
+			m.TilePool.convertTile(m.tiles, jid, 0, 0, true)
+			markR1(m, p)
+			MatchState.emitAugment(m, "joker", triggered, { seat = p.seat, count = 1, text = "탐색 선택지 조커 출현!" })
+		end
+	end
+
+	p.pendingDrawPick = picked
+	p.pendingDrawPickMeta = {
+		source = opts.source or "scry",
+		title = opts.title or "패 탐색: 원하는 1장을 선택하세요",
+		endTurn = opts.endTurn == true,
+		replaceHandId = opts.replaceHandId,
+		bonusGold = opts.bonusGold or 0,
+		bonusFreeConvert = opts.bonusFreeConvert or 0,
+		tempJokerOrig = tempJokerOrig,
+	}
+	m.revision += 1
+	return true
+end
+
+function EffectQueue.resolveTilePick(m, p, idx)
+	if not p.pendingDrawPick or #p.pendingDrawPick == 0 then
+		return nil, nil
+	end
+	local pickIdx = if type(idx) == "number" then math.clamp(math.floor(idx), 1, #p.pendingDrawPick) else 1
+	local chosen = p.pendingDrawPick[pickIdx]
+	local meta = p.pendingDrawPickMeta or {}
+
+	for k, tid in ipairs(p.pendingDrawPick) do
+		if k ~= pickIdx then
+			-- Revert temporary A104/C044 joker if player picked a different tile!
+			if meta.tempJokerOrig and meta.tempJokerOrig.id == tid then
+				local t = m.tiles[tid]
+				if t then
+					t.n = meta.tempJokerOrig.n
+					t.c = meta.tempJokerOrig.c
+					t.joker = meta.tempJokerOrig.joker
+					t.converted = meta.tempJokerOrig.converted
+				end
+			end
+			table.insert(m.pile, tid)
+		end
+	end
+
+	p.pendingDrawPick = nil
+	p.pendingDrawPickMeta = nil
+
+	if meta.replaceHandId then
+		local pos = table.find(p.hand, meta.replaceHandId)
+		if pos then
+			table.remove(p.hand, pos)
+			table.insert(m.pile, meta.replaceHandId)
+		end
+	end
+
+	m.TilePool.shuffle(m.pile, m.rng)
+
+	if meta.bonusGold and meta.bonusGold > 0 then
+		gainGold(m, p, meta.bonusGold, meta.source or "scry")
+	end
+	if meta.bonusFreeConvert and meta.bonusFreeConvert > 0 then
+		p.pendingFreeConvert += meta.bonusFreeConvert
+		MatchState.addEvent(m, "convert", { seat = p.seat, source = meta.source or "scry", text = "자유 변환권 +" .. meta.bonusFreeConvert })
+	end
+	return chosen, meta
+end
+
+function EffectQueue.goldActionCost(m, p, kind)
+	local base = 0
+	for _, act in ipairs(m.C.goldActions or {}) do
+		if act.id == kind then
+			base = act.cost
+			break
+		end
+	end
+	if base <= 0 then
+		return 0
+	end
+	local discount = if MatchState.hasCollab(p, "C043") then 2 elseif MatchState.hasAugment(p, "A105") then 1 else 0
+	return math.max(1, base - discount)
+end
+
+function EffectQueue.executeGoldAction(m, seat, action)
+	local p = m.players[seat]
+	local C = m.C
+	local kind = action.kind
+	if m.phase ~= "turn" then
+		return "진행 중인 판에서만 사용할 수 있어요."
+	end
+	if p.pendingDrawPick then
+		return "먼저 탐색 타일을 선택하세요."
+	end
+	if kind == "scry_token" then
+		if (p.pendingScryTokens or 0) <= 0 then
+			return "보유한 3장 탐색권이 없어요."
+		end
+		if not isNormalInHand(m, p, action.tile) then
+			return "교체할 일반 손패 1장을 선택하세요."
+		end
+		if #m.pile < 1 then
+			return "더미에 남은 타일이 없어요."
+		end
+		local ok, err = EffectQueue.openTilePick(m, p, {
+			count = 3,
+			source = "scry_token",
+			title = "3장 탐색권: 가져올 1장 선택",
+			endTurn = false,
+			replaceHandId = action.tile,
+		})
+		if not ok then return err end
+		p.pendingScryTokens -= 1
+		MatchState.addEvent(m, "luck", { seat = seat, source = "scry_token", text = "3장 탐색권 사용!" })
+		return nil
+	end
+
+	local def = nil
+	for _, act in ipairs(C.goldActions or {}) do
+		if act.id == kind then
+			def = act
+			break
+		end
+	end
+	if not def then
+		return "알 수 없는 골드 전술이에요."
+	end
+	local useKey = "gold_" .. kind
+	if (p.roundUses[useKey] or 0) >= (def.max or 1) then
+		return "이번 판 사용 횟수를 모두 썼어요."
+	end
+	local cost = EffectQueue.goldActionCost(m, p, kind)
+	if p.gold < cost then
+		return "골드가 부족해요. (" .. cost .. "G 필요)"
+	end
+
+	if kind == "scry" then
+		if not isNormalInHand(m, p, action.tile) then
+			return "교체할 일반 손패 1장을 선택하세요."
+		end
+		if #m.pile < 1 then
+			return "더미에 남은 타일이 없어요."
+		end
+		local ok, err = EffectQueue.openTilePick(m, p, {
+			count = 3,
+			source = "gold_scry",
+			title = "골드 3장 탐색: 가져올 1장 선택",
+			endTurn = false,
+			replaceHandId = action.tile,
+		})
+		if not ok then return err end
+	elseif kind == "half" then
+		p.pendingHalfConvert += 1
+		MatchState.addEvent(m, "convert", { seat = seat, source = "gold_half", text = "반자유 변환권 즉시 구매 +1" })
+	elseif kind == "shield" then
+		p.goldShield = (p.goldShield or 0) + 1
+		MatchState.addEvent(m, "block", { seat = seat, source = "gold_shield", text = "긴급 방어막 +1 장착!" })
+	elseif kind == "bomb" then
+		local targetSeat = action.target
+		if not targetSeat or targetSeat == seat or not m.players[targetSeat] then
+			targetSeat = MatchState.getTarget(m, seat)
+		end
+		if not targetSeat then
+			return "공격 대상이 없어요."
+		end
+		AttackResolver.resolve(m, seat, targetSeat, 2, { sourceId = "gold_bomb", isSingleTarget = true })
+	elseif kind == "joker" then
+		if not isNormalInHand(m, p, action.tile) then
+			return "조커로 바꿀 일반 손패 1장을 선택하세요."
+		end
+		m.TilePool.convertTile(m.tiles, action.tile, 0, 0, true)
+		MatchState.addEvent(m, "joker", { seat = seat, source = "gold_joker", count = 1, text = "황금 조커 연성 완료!" })
+	end
+
+	p.gold -= cost
+	p.roundUses[useKey] = (p.roundUses[useKey] or 0) + 1
+	ShopService.recordSpend(m, p, cost)
+	MatchState.logHistory(m, string.format("%d번 골드 전술: %s (-%dG)", seat, def.name, cost))
+	return nil
+end
+
 function EffectQueue.executeManualAbility(m, seat, action, now)
 	local p = m.players[seat]
 	local C = m.C
@@ -288,6 +550,8 @@ function EffectQueue.executeManualAbility(m, seat, action, now)
 	elseif id == "A076" and MatchState.hasCollab(p, "C017") then
 		maxUses += 1
 	elseif id == "A078" and MatchState.hasCollab(p, "C029") then
+		maxUses += 1
+	elseif id == "A102" and MatchState.hasCollab(p, "C042") then
 		maxUses += 1
 	end
 	if (p.roundUses[id] or 0) >= maxUses then
@@ -570,6 +834,112 @@ function EffectQueue.executeManualAbility(m, seat, action, now)
 		end
 		m.TilePool.convertTile(m.tiles, action.tile, action.number, action.color, false)
 		MatchState.addEvent(m, "convert", { seat = seat, source = "A078", text = "창조의 손 완료" })
+	elseif id == "A102" then
+		if p.pendingDrawPick then
+			return "먼저 탐색 타일을 선택하세요."
+		end
+		if not isNormalInHand(m, p, action.tile) then
+			return "교체할 일반 손패 1장을 선택하세요."
+		end
+		if #m.pile < 1 then
+			return "더미에 남은 타일이 없어요."
+		end
+		local hasC042 = MatchState.hasCollab(p, "C042")
+		local cnt = if hasC042 then 4 else 3
+		local title = if hasC042 then "보물 사냥꾼: 4장 중 1장 선택" else "타일 교체 탐색: 3장 중 1장 선택"
+		local ok, err = EffectQueue.openTilePick(m, p, {
+			count = cnt,
+			source = if hasC042 then "C042" else "A102",
+			title = title,
+			endTurn = false,
+			replaceHandId = action.tile,
+		})
+		if not ok then return err end
+		MatchState.emitAugment(m, "luck", if hasC042 then "C042" else "A102", { seat = seat, text = title })
+	elseif id == "A103" then
+		if p.pendingDrawPick then
+			return "먼저 탐색 타일을 선택하세요."
+		end
+		if not isNormalInHand(m, p, action.tile) or not validColor(action.color) then
+			return "교체할 일반 타일과 찾을 색상을 선택하세요."
+		end
+		if #m.pile < 1 then
+			return "더미에 남은 타일이 없어요."
+		end
+		local title = "색상 탐색기 (" .. C.colors[action.color] .. "): 1장 선택"
+		local ok, err = EffectQueue.openTilePick(m, p, {
+			count = 3,
+			colorFilter = action.color,
+			source = "A103",
+			title = title,
+			endTurn = false,
+			replaceHandId = action.tile,
+		})
+		if not ok then return err end
+		MatchState.emitAugment(m, "luck", "A103", { seat = seat, text = title })
+	elseif id == "A108" then
+		if not targetSeat then
+			return "대상이 없어요."
+		end
+		local tp = m.players[targetSeat]
+		local normals = {}
+		for _, hid in ipairs(tp.hand) do
+			local t = m.tiles[hid]
+			if t and not t.joker and t.n ~= 0 then
+				table.insert(normals, hid)
+			end
+		end
+		if #normals == 0 or #m.pile < 1 then
+			return "상대에게 교체할 일반 타일이 없거나 더미가 비어 있어요."
+		end
+		m.TilePool.shuffle(normals, m.rng)
+		local swapCount = math.min(2, #normals, #m.pile)
+		local toSwap = {}
+		for i = 1, swapCount do
+			toSwap[i] = normals[i]
+		end
+		local res, err = m.TilePool.exchange(m.pile, tp.hand, toSwap, m.rng)
+		if not res then
+			return err
+		end
+		MatchState.emitAugment(m, "attack", "A108", {
+			from = seat,
+			seat = targetSeat,
+			amount = swapCount,
+			text = "혼돈의 바람! 손패 " .. swapCount .. "장 강제 교체",
+		})
+	elseif id == "A109" then
+		if not isNormalInHand(m, p, action.tile) then
+			return "뒤집을 일반 손패 1장을 선택하세요."
+		end
+		local t = m.tiles[action.tile]
+		local oldN = t.n
+		local newN = 14 - oldN
+		m.TilePool.convertTile(m.tiles, action.tile, newN, t.c, false)
+		MatchState.emitAugment(m, "convert", "A109", {
+			seat = seat,
+			text = "숫자 미러 (" .. oldN .. " → " .. newN .. ")",
+		})
+	elseif id == "A112" then
+		if p.pendingDrawPick then
+			return "먼저 탐색 타일을 선택하세요."
+		end
+		if not isNormalInHand(m, p, action.tile) then
+			return "교체할 일반 손패 1장을 선택하세요."
+		end
+		if #m.pile < 1 then
+			return "더미에 남은 타일이 없어요."
+		end
+		local ok, err = EffectQueue.openTilePick(m, p, {
+			count = 5,
+			source = "A112",
+			title = "운명의 서고: 5장 중 1장 선택 (+자유 변환권)",
+			endTurn = false,
+			replaceHandId = action.tile,
+			bonusFreeConvert = 1,
+		})
+		if not ok then return err end
+		MatchState.emitAugment(m, "luck", "A112", { seat = seat, text = "운명의 서고! 5장 탐색 개방" })
 	else
 		return "아직 지원되지 않는 수동 능력이에요."
 	end

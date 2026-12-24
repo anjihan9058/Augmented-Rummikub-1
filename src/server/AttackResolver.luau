@@ -23,6 +23,16 @@ local function pickOtherOpponent(m, attackerSeat, excludedSeat)
 	return if best then best.seat else nil
 end
 
+local function rewardGoldArmor(m, target)
+	if MatchState.hasAugment(target, "A110") and (target.goldArmorGain or 0) < 6 then
+		local g = math.min(3, 6 - (target.goldArmorGain or 0))
+		target.goldArmorGain = (target.goldArmorGain or 0) + g
+		MatchState.addGold(m, target, g)
+		if m.round == 1 then target.stats.round1Triggers += 1 end
+		MatchState.emitAugment(m, "gold", "A110", { seat = target.seat, amount = g, text = "황금 갑옷 +" .. g .. "G" })
+	end
+end
+
 -- Returns actual number of tiles added to targetSeat.
 function AttackResolver.resolve(m, attackerSeat, targetSeat, rawAmount, opts)
 	opts = opts or {}
@@ -74,10 +84,11 @@ function AttackResolver.resolve(m, attackerSeat, targetSeat, rawAmount, opts)
 		MatchState.recordUsed(target, "C034")
 		emitAttackTrigger()
 		MatchState.emitAugment(m, "block", "C034", { seat = targetSeat, text = "신성한 방벽!" })
+		rewardGoldArmor(m, target)
 		return 0
 	end
 
-	-- 3) A041 보호막 & A047 절대 방패 (ID order: A041 before A047).
+	-- 3) A041 보호막 & A047 절대 방패 & goldShield (ID order: A041 before A047 before goldShield).
 	if MatchState.hasAugment(target, "A041") then
 		local hasC012 = MatchState.hasCollab(target, "C012")
 		local maxShield = 1 + (if hasC012 then 1 else 0)
@@ -91,6 +102,7 @@ function AttackResolver.resolve(m, attackerSeat, targetSeat, rawAmount, opts)
 			else
 				MatchState.emitAugment(m, "block", "A041", { seat = targetSeat, text = "보호막!" })
 			end
+			rewardGoldArmor(m, target)
 			return 0
 		end
 	end
@@ -100,8 +112,16 @@ function AttackResolver.resolve(m, attackerSeat, targetSeat, rawAmount, opts)
 			if m.round == 1 then target.stats.round1Triggers += 1 end
 			emitAttackTrigger()
 			MatchState.emitAugment(m, "block", "A047", { seat = targetSeat, text = "절대 방패!" })
+			rewardGoldArmor(m, target)
 			return 0
 		end
+	end
+	if (target.goldShield or 0) > 0 then
+		target.goldShield -= 1
+		emitAttackTrigger()
+		MatchState.addEvent(m, "block", { seat = targetSeat, source = "gold_shield", text = "긴급 방어막!" })
+		rewardGoldArmor(m, target)
+		return 0
 	end
 
 	-- 4) Reflect (A050 신의 거울 BEFORE A043 반사 거울). Derived attacks cannot reflect.
@@ -117,6 +137,7 @@ function AttackResolver.resolve(m, attackerSeat, targetSeat, rawAmount, opts)
 				MatchState.emitAugment(m, "effect", "C013", { seat = targetSeat, text = "역반격 +1장 추가!" })
 			end
 			MatchState.emitAugment(m, "reflect", "A050", { seat = targetSeat, to = attackerSeat, amount = back, text = "신의 거울 반사 +" .. back })
+			rewardGoldArmor(m, target)
 			AttackResolver.resolve(m, targetSeat, attackerSeat, back, {
 				sourceId = "A050",
 				isDerived = true,
@@ -141,6 +162,7 @@ function AttackResolver.resolve(m, attackerSeat, targetSeat, rawAmount, opts)
 				else
 					MatchState.emitAugment(m, "reflect", "A043", { seat = targetSeat, to = attackerSeat, amount = back, text = "반사 거울 +" .. back })
 				end
+				rewardGoldArmor(m, target)
 				AttackResolver.resolve(m, targetSeat, attackerSeat, back, {
 					sourceId = "A043",
 					isDerived = true,
@@ -150,10 +172,14 @@ function AttackResolver.resolve(m, attackerSeat, targetSeat, rawAmount, opts)
 		end
 	end
 
-	-- 5) A042 철벽: -1 tile.
+	-- 5) A042 철벽: -1 tile; A110 황금 갑옷: -1 tile when gold >= 10.
 	if MatchState.hasAugment(target, "A042") then
 		amount = math.max(0, amount - 1)
 		MatchState.emitAugment(m, "block", "A042", { seat = targetSeat, text = "피해 -1" })
+	end
+	if MatchState.hasAugment(target, "A110") and target.gold >= 10 then
+		amount = math.max(0, amount - 1)
+		MatchState.emitAugment(m, "block", "A110", { seat = targetSeat, text = "황금 갑옷 피해 -1" })
 	end
 
 	-- 6) A049 불굴: hand 1~3 tiles -> ceil(amount / 2).
@@ -224,6 +250,16 @@ function AttackResolver.resolve(m, attackerSeat, targetSeat, rawAmount, opts)
 		attacker.turnUsedC009 = true
 		MatchState.addGold(m, attacker, 1)
 		MatchState.addEvent(m, "gold", { seat = attackerSeat, source = "C009", amount = 1, text = "황금 폭탄 +1G" })
+	end
+
+	-- Attacker A107 소매치기: attack hit >= 1 -> steal up to 2G, 1/turn.
+	if not isDerived and actual >= 1 and MatchState.hasAugment(attacker, "A107") and not attacker.turnUsedA107 and target.gold > 0 then
+		local stolen = math.min(2, target.gold)
+		target.gold -= stolen
+		MatchState.addGold(m, attacker, stolen)
+		attacker.turnUsedA107 = true
+		if m.round == 1 then attacker.stats.round1Triggers += 1 end
+		MatchState.emitAugment(m, "gold", "A107", { seat = attackerSeat, from = targetSeat, amount = stolen, text = "소매치기 +" .. stolen .. "G" })
 	end
 
 	-- Attacker A008 전염성 폭탄: first successful single-target attack in round -> same actual to another opponent.

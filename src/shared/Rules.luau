@@ -348,6 +348,28 @@ function Rules.hint(oldBoard, handIds, tiles, owned, activeCombos, specialRemain
 				end
 			end
 		end
+		if not changed and #remReal >= 2 and MeldValidator.ownsRule("A111", owned, activeCombos) then
+			local rem = remSpecial.A111
+			if rem == nil then rem = 1 end
+			if rem > 0 then
+				for a = 1, #remReal - 1 do
+					local foundA111 = false
+					for b = a + 1, #remReal do
+						local cand = { remReal[a], remReal[b] }
+						local g, res = groupValidWithQuota(cand, tiles, owned, activeCombos, remSpecial, seat, "A111")
+						if g and res.ruleId == "A111" then
+							table.insert(board, g)
+							consume(cand)
+							spend(res)
+							changed = true
+							foundA111 = true
+							break
+						end
+					end
+					if foundA111 then break end
+				end
+			end
+		end
 	end
 
 	if not changed then

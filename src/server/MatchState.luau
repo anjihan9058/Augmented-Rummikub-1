@@ -3,12 +3,12 @@
 
 local MatchState = {}
 
-local function newPlayer(seat)
+local function newPlayer(seat, startingGold)
 	return {
 		seat = seat,
 		-- Match-persistent state
 		vp = 0,
-		gold = 0,
+		gold = startingGold or 0,
 		build = {},
 		owned = {},
 		combos = {},
@@ -22,6 +22,10 @@ local function newPlayer(seat)
 		pendingFreePrism = 0,
 		pendingFreeSilver = 0,
 		pendingFreeOffers = {},
+		lockedOffers = {},
+		nextRoundHalfConvert = 0,
+		nextRoundScry = 0,
+		shopItemsBought = {},
 		exodiaProgress = {},
 		disconnected = false,
 		seenNonces = {},
@@ -54,6 +58,9 @@ local function newPlayer(seat)
 		artisanAcc = 0,
 		artisanGold = 0,
 		absorbGold = 0,
+		goldShield = 0,
+		goldArmorGain = 0,
+		pendingScryTokens = 0,
 		savedTime = 0,
 		timeCurse = 0,
 		extraTurnsUsed = 0,
@@ -78,7 +85,9 @@ local function newPlayer(seat)
 		nextRoundBonusJoker = 0,
 		retryActive = false,
 		pendingDrawPick = nil,
+		pendingDrawPickMeta = nil,
 		turnUsedC009 = false,
+		turnUsedA107 = false,
 		turnEdited = false,
 		turnManualUsed = {},
 		turnSpecialUsed = {},
@@ -95,7 +104,7 @@ function MatchState.new(C, Rules, TilePool, rngOrSeed, now, seatCount, opts)
 	local tiles = TilePool.newDeck()
 	local players = {}
 	for i = 1, seats do
-		players[i] = newPlayer(i)
+		players[i] = newPlayer(i, C.startingGold or 4)
 	end
 	local targetVP = if opts and opts.target then opts.target else C.target
 	local m = {
@@ -347,6 +356,9 @@ function MatchState.resetPlayerRound(p)
 	p.artisanAcc = 0
 	p.artisanGold = 0
 	p.absorbGold = 0
+	p.goldShield = 0
+	p.goldArmorGain = 0
+	p.pendingScryTokens = 0
 	p.savedTime = 0
 	p.timeCurse = 0
 	p.extraTurnsUsed = 0
@@ -370,7 +382,9 @@ function MatchState.resetPlayerRound(p)
 	p.startedSoleLast = false
 	p.retryActive = false
 	p.pendingDrawPick = nil
+	p.pendingDrawPickMeta = nil
 	p.turnUsedC009 = false
+	p.turnUsedA107 = false
 	p.turnEdited = false
 	p.turnManualUsed = {}
 	p.turnSpecialUsed = {}
@@ -410,8 +424,10 @@ function MatchState.snapshotTurnStart(m, p)
 	p.turnManualUsed = {}
 	p.turnSpecialUsed = {}
 	p.turnUsedC009 = false
+	p.turnUsedA107 = false
 	p.retryActive = false
 	p.pendingDrawPick = nil
+	p.pendingDrawPickMeta = nil
 end
 
 function MatchState.recordUsed(p, id)

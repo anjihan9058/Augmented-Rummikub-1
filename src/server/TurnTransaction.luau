@@ -46,6 +46,27 @@ local function awardRoundWin(m, winnerSeat)
 end
 
 local function settleRound(m, forcedWinnerSeat, reason, now)
+	-- Safely return any unresolved tile discovery options to the pile without altering hands.
+	for _, pl in ipairs(m.players) do
+		if pl.pendingDrawPick then
+			local meta = pl.pendingDrawPickMeta
+			for _, id in ipairs(pl.pendingDrawPick) do
+				if meta and meta.tempJokerOrig and meta.tempJokerOrig.id == id then
+					local t = m.tiles[id]
+					if t then
+						t.n = meta.tempJokerOrig.n
+						t.c = meta.tempJokerOrig.c
+						t.joker = meta.tempJokerOrig.joker
+						t.converted = meta.tempJokerOrig.converted
+					end
+				end
+				table.insert(m.pile, id)
+			end
+			pl.pendingDrawPick = nil
+			pl.pendingDrawPickMeta = nil
+		end
+	end
+
 	local ranked = MatchState.rankPlayers(m)
 	if forcedWinnerSeat then
 		-- Put forced winner (hand 0) at rank 1.
@@ -172,16 +193,39 @@ local function doDraw(m, seat, now)
 		return
 	end
 	p.stats.draws += 1
+	-- A101 삼지선다 (and C041 완벽한 예지): peek 3 (or 4) tiles on draw and pick 1!
+	if #m.pile >= 2 and not p.pendingDrawPick and MatchState.hasAugment(p, "A101") then
+		local hasC041 = MatchState.hasCollab(p, "C041")
+		local cnt = if hasC041 then 4 else 3
+		local title = if hasC041 then "완벽한 예지: 4장 중 1장 선택 (+1G)" else "삼지선다: 3장 중 1장 선택"
+		local ok = EffectQueue.openTilePick(m, p, {
+			count = cnt,
+			source = if hasC041 then "C041" else "A101",
+			title = title,
+			endTurn = true,
+			bonusGold = if hasC041 then 1 else 0,
+		})
+		if ok then
+			if m.round == 1 then p.stats.round1Triggers += 1 end
+			MatchState.emitAugment(m, "luck", if hasC041 then "C041" else "A101", { seat = seat, text = title })
+			return
+		end
+	end
 	-- A062 행운의 뽑기: 20% chance choose 1 of 2 tiles (if pile >= 2).
 	if #m.pile >= 2 and not p.pendingDrawPick and MatchState.hasAugment(p, "A062")
 		and MatchState.rand(m, 100) <= 20
 	then
-		local opts = m.TilePool.draw(m.pile, 2)
-		p.pendingDrawPick = opts
-		m.revision += 1
-		if m.round == 1 then p.stats.round1Triggers += 1 end
-		MatchState.addEvent(m, "luck", { seat = seat, source = "A062", text = "행운의 뽑기! 2장 중 선택" })
-		return
+		local ok = EffectQueue.openTilePick(m, p, {
+			count = 2,
+			source = "A062",
+			title = "행운의 뽑기: 2장 중 1장 선택",
+			endTurn = true,
+		})
+		if ok then
+			if m.round == 1 then p.stats.round1Triggers += 1 end
+			MatchState.addEvent(m, "luck", { seat = seat, source = "A062", text = "행운의 뽑기! 2장 중 선택" })
+			return
+		end
 	end
 	local drawn = m.TilePool.draw(m.pile, 1)
 	applyDrawTile(m, p, drawn[1])
@@ -276,12 +320,24 @@ function TurnTransaction.command(m, seat, action, now)
 		elseif op == "reroll" then
 			if p.ready then return "이미 준비 완료했어요." end
 			return ShopService.reroll(m, p)
+		elseif op == "toggleLock" then
+			if p.ready then return "이미 준비 완료했어요." end
+			return ShopService.toggleLock(m, p, action.slot)
+		elseif op == "sell" then
+			if p.ready then return "이미 준비 완료했어요." end
+			return ShopService.sell(m, p, action.id)
+		elseif op == "buyItem" then
+			if p.ready then return "이미 준비 완료했어요." end
+			return ShopService.buyItem(m, p, action.item, action.replaceId)
 		elseif op == "claimFree" then
 			if p.ready then return "이미 준비 완료했어요." end
 			return ShopService.claimFreeOffer(m, p, action.accept == true, action.replaceId)
 		elseif op == "ready" then
 			p.ready = true
 			if ShopService.allReady(m) then
+				for _, pl in ipairs(m.players) do
+					ShopService.saveLockedForNextShop(pl)
+				end
 				startRound(m, now)
 			end
 			return nil
@@ -296,17 +352,44 @@ function TurnTransaction.command(m, seat, action, now)
 		settleRound(m, nil, "판 시간 종료", now)
 		return "판 시간이 종료됐어요."
 	end
+
+	-- Allow ANY seat to complete their pending tile discovery pick (on-turn or off-turn!).
+	if op == "pickDraw" then
+		if not p.pendingDrawPick then
+			return "선택할 뽑기 카드가 없어요."
+		end
+		local chosen, meta = EffectQueue.resolveTilePick(m, p, action.pick or 1)
+		if not chosen then
+			return "선택할 뽑기 카드가 없어요."
+		end
+		if meta and meta.endTurn then
+			applyDrawTile(m, p, chosen)
+			afterDraw(m, p, now)
+		else
+			table.insert(p.hand, chosen)
+			m.revision += 1
+			MatchState.addEvent(m, "luck", { seat = seat, source = (meta and meta.source) or "scry", text = "탐색 타일 획득!" })
+		end
+		return nil
+	end
+
 	if op == "use" then
-		if seat == m.active and (p.pendingDrawPick or p.retryActive) then
+		if p.pendingDrawPick or (seat == m.active and p.retryActive) then
 			return "지금은 능력을 쓸 수 없어요."
 		end
 		return EffectQueue.executeManualAbility(m, seat, action, now)
 	elseif op == "convert" then
-		if seat == m.active and (p.pendingDrawPick or p.retryActive) then
+		if p.pendingDrawPick or (seat == m.active and p.retryActive) then
 			return "지금은 변환권을 쓸 수 없어요."
 		end
 		return EffectQueue.executeConvert(m, seat, action)
+	elseif op == "goldAction" then
+		if p.pendingDrawPick or (seat == m.active and (p.retryActive or p.turnEdited or m.isExtraTurn)) then
+			return "지금은 골드 전술을 쓸 수 없어요."
+		end
+		return EffectQueue.executeGoldAction(m, seat, action)
 	end
+
 	if action.turnId ~= nil and action.turnId ~= m.turnId then
 		return "턴이 이미 변경됐어요."
 	end
@@ -314,24 +397,8 @@ function TurnTransaction.command(m, seat, action, now)
 		return "내 차례가 아니에요."
 	end
 
-	if op == "pickDraw" then
-		if not p.pendingDrawPick then
-			return "선택할 뽑기 카드가 없어요."
-		end
-		local idx = action.pick or 1
-		if idx ~= 1 and idx ~= 2 then idx = 1 end
-		local chosen = p.pendingDrawPick[idx]
-		local other = p.pendingDrawPick[3 - idx]
-		p.pendingDrawPick = nil
-		table.insert(m.pile, other)
-		m.TilePool.shuffle(m.pile, m.rng)
-		applyDrawTile(m, p, chosen)
-		afterDraw(m, p, now)
-		return nil
-	end
-
 	if p.pendingDrawPick then
-		return "먼저 뽑은 2장 중 1장을 선택하세요."
+		return "먼저 탐색 타일 중 1장을 선택하세요."
 	end
 
 	if op == "endRetry" then
@@ -437,6 +504,9 @@ function TurnTransaction.tick(m, now)
 			end
 		end
 		if ShopService.allReady(m) or now >= m.deadline then
+			for _, pl in ipairs(m.players) do
+				ShopService.saveLockedForNextShop(pl)
+			end
 			startRound(m, now)
 			return true
 		end
@@ -451,17 +521,32 @@ function TurnTransaction.tick(m, now)
 		if p and p.disconnected then
 			-- §8 Disconnect auto-pass.
 			if p.pendingDrawPick then
-				local chosen = p.pendingDrawPick[1]
-				local other = p.pendingDrawPick[2]
-				p.pendingDrawPick = nil
-				table.insert(m.pile, other)
-				applyDrawTile(m, p, chosen)
-				finishZeroPlaceTurn(m, p.seat, true, now)
+				local chosen, meta = EffectQueue.resolveTilePick(m, p, 1)
+				if chosen then
+					if meta and meta.endTurn then
+						applyDrawTile(m, p, chosen)
+						finishZeroPlaceTurn(m, p.seat, true, now)
+					else
+						table.insert(p.hand, chosen)
+						doDraw(m, p.seat, now)
+					end
+				else
+					doDraw(m, p.seat, now)
+				end
 			elseif p.retryActive then
 				p.retryActive = false
 				finishZeroPlaceTurn(m, p.seat, true, now)
 			else
 				doDraw(m, p.seat, now)
+				if p.pendingDrawPick then
+					local chosen, meta = EffectQueue.resolveTilePick(m, p, 1)
+					if chosen then
+						applyDrawTile(m, p, chosen)
+						if meta and meta.endTurn then
+							finishZeroPlaceTurn(m, p.seat, true, now)
+						end
+					end
+				end
 			end
 			return true
 		end
@@ -469,13 +554,20 @@ function TurnTransaction.tick(m, now)
 			m.stats.turnTimeouts += 1
 			p.stats.timeouts += 1
 			if p.pendingDrawPick then
-				local chosen = p.pendingDrawPick[1]
-				local other = p.pendingDrawPick[2]
-				p.pendingDrawPick = nil
-				table.insert(m.pile, other)
-				m.TilePool.shuffle(m.pile, m.rng)
-				applyDrawTile(m, p, chosen)
-				finishZeroPlaceTurn(m, p.seat, true, now)
+				local chosen, meta = EffectQueue.resolveTilePick(m, p, 1)
+				if chosen and meta and meta.endTurn then
+					applyDrawTile(m, p, chosen)
+					finishZeroPlaceTurn(m, p.seat, true, now)
+				else
+					if chosen then table.insert(p.hand, chosen) end
+					if #m.pile == 0 then
+						finishZeroPlaceTurn(m, p.seat, false, now)
+					else
+						local drawn = m.TilePool.draw(m.pile, 1)
+						applyDrawTile(m, p, drawn[1])
+						finishZeroPlaceTurn(m, p.seat, true, now)
+					end
+				end
 			elseif p.retryActive then
 				p.retryActive = false
 				finishZeroPlaceTurn(m, p.seat, true, now)

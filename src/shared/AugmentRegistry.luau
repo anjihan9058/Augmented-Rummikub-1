@@ -28,16 +28,34 @@ AugmentRegistry.maxConsecutiveExtra = 2
 AugmentRegistry.colors = { "빨강", "파랑", "검정", "주황" }
 AugmentRegistry.tiers = { "실버", "골드", "프리즘", "초월" }
 AugmentRegistry.tierCodes = { "S", "G", "P", "X" }
-AugmentRegistry.prices = { 4, 8, 14, 20 }
+AugmentRegistry.startingGold = 4
+AugmentRegistry.prices = { 3, 7, 12, 18 }
+AugmentRegistry.sellPrices = { 2, 3, 6, 9 }
+AugmentRegistry.shopSlots = 4
 AugmentRegistry.rerollCost = 2
-AugmentRegistry.roundEndGold = 5
+AugmentRegistry.roundEndGold = 6
 
 AugmentRegistry.odds = {
 	draft1 = { 0, 70, 25, 5 },
 	draft2 = { 0, 85, 15, 0 },
 	roundDraft = { 0, 75, 22, 3 },
-	shop = { 45, 35, 17, 3 },
-	blackMarket = { 35, 40, 22, 3 },
+	shop = { 35, 38, 20, 7 },
+	blackMarket = { 25, 38, 27, 10 },
+}
+
+AugmentRegistry.shopItems = {
+	{ id = "half", name = "반자유 변환권", cost = 3, desc = "다음 판 시작 시 숫자 또는 색 변경권 +1" },
+	{ id = "scry", name = "3장 탐색권", cost = 4, desc = "다음 판 언제든 더미 3장 보고 1장 교체 (+1회)" },
+	{ id = "joker", name = "시작 조커 +1", cost = 5, desc = "다음 판 시작 시 내 손패 1장 조커화" },
+	{ id = "pack", name = "미스터리 팩", cost = 5, desc = "무작위 미보유 증강 1개 즉시 획득 (S40/G40/P16/X4%)" },
+}
+
+AugmentRegistry.goldActions = {
+	{ id = "scry", name = "타일 3장 탐색 교체", cost = 3, max = 2, kind = "tile", desc = "일반 손패 1장을 고르고 더미 3장 중 원하는 1장과 교체" },
+	{ id = "half", name = "반자유 변환권 구매", cost = 4, max = 2, kind = "instant", desc = "숫자 또는 색 변경권 1장을 즉시 획득" },
+	{ id = "shield", name = "긴급 방어막", cost = 4, max = 1, kind = "instant", desc = "이번 판 타일 공격 1회를 막는 방어막 +1" },
+	{ id = "bomb", name = "미니 폭탄 투척", cost = 5, max = 1, kind = "target", desc = "표적 상대에게 즉시 타일 2장 공격" },
+	{ id = "joker", name = "황금 조커 연성", cost = 9, max = 1, kind = "tile", desc = "고른 일반 손패 1장을 즉시 조커로 변환" },
 }
 
 AugmentRegistry.categories = {
@@ -67,14 +85,15 @@ AugmentRegistry.categoryOrder = {
 }
 
 AugmentRegistry.starterPool = {
-	"A003", "A013", "A033", "A023", "A043",
-	"A073", "A083", "A084", "A017", "A078",
-	"A047", "A060", "A020", "A010", "A030",
+	"A003", "A004", "A013", "A033", "A023",
+	"A043", "A053", "A073", "A101", "A102",
+	"A017", "A078", "A047", "A060", "A020",
+	"A010", "A030", "A083", "A111",
 }
 
 -- Gold starter-pool augments without instant rewards (for A068 운명의 상자).
 AugmentRegistry.tempBoxPool = {
-	"A003", "A013", "A033", "A043", "A073", "A083", "A084",
+	"A003", "A004", "A013", "A033", "A043", "A053", "A073", "A101", "A102",
 }
 
 local function def(id, priority, tier, category, name, desc, trigger, condition, effect, limitScope, limitMax, target, kind)
@@ -115,7 +134,7 @@ local items = {
 	def("A015", 15, 2, "joker", "복제 거울", "손패에 조커가 있을 때, 고른 일반 타일 1장을 조커로 복제합니다. (판당 1회 · 내 턴 아니어도 가능)", "base_turn_start", "수동 버튼 (조커 보유)", "copy_joker:1", "round", 1, "self", "manual_joker_copy"),
 	def("A016", 16, 2, "joker", "조커 회수", "테이블의 조커를 원래 숫자/색 타일로 교체해 꺼낸 뒤 같은 턴 다른 조합에 재사용하면 손패 1장을 조커로 바꿉니다. (판 1회)", "on_commit", "조커 교체 후 재사용", "jokerize:1", "round", 1, "self", "passive"),
 	def("A017", 17, 3, "joker", "광대 왕국", "한 턴에 내 타일을 5장 이상 내려놓으면 남은 일반 손패 1장을 조커로 바꿉니다. (판당 2회)", "on_commit", "내 타일 5장+ 제출", "jokerize:1", "round", 2, "self", "passive"),
-	def("A018", 18, 3, "joker", "이중 조커", "규칙상 보통 조합당 조커는 1장만 되지만, 실제 타일 2장 이상을 포함한 특수 조합 1개에 조커를 2장까지 넣을 수 있습니다.", "meld_rule", "상시 조합 규칙 확장", "rule:A018", "none", nil, "self", "passive"),
+	def("A018", 18, 4, "joker", "이중 조커", "규칙상 보통 조합당 조커는 1장만 되지만, 실제 타일 2장 이상을 포함한 특수 조합 1개에 조커를 2장까지 넣을 수 있습니다. (초월)", "meld_rule", "상시 조합 규칙 확장", "rule:A018", "none", nil, "self", "passive"),
 	def("A019", 19, 3, "joker", "만능 복제", "손패에서 기준 타일 1장을 고르고 다른 일반 타일 2장의 숫자를 기준과 똑같이 바꿉니다. 색은 유지됩니다. (판 1회)", "base_turn_start", "수동 버튼 (일반 3장+)", "omni_copy:2", "round", 1, "self", "manual_omni_copy"),
 	def("A020", 20, 4, "joker", "조커의 신", "조커 없이 내 손패 4장으로 4색 세트를 완성하면 남은 일반 손패 2장을 조커로 바꿉니다. (초월 · 판당 2회)", "on_commit", "순수 4색 세트 완성", "jokerize:2", "round", 2, "self", "passive"),
 
@@ -194,13 +213,13 @@ local items = {
 	-- 규칙 파괴 (A081-A090)
 	def("A081", 81, 1, "rulebreak", "작은 예외", "색이 달라도 연속 숫자 3장을 한 조합으로 낼 수 있습니다. (예: 빨강5-파랑6-검정7 · 판 1회)", "meld_rule", "특수 조합 (판 1회)", "rule:A081", "round", 1, "self", "passive"),
 	def("A082", 82, 1, "rulebreak", "순환 숫자", "같은 색으로 13에서 1로 이어지는 3장 조합을 허용합니다. (예: 빨강 12-13-1 또는 13-1-2 · 상시)", "meld_rule", "특수 조합 (상시)", "rule:A082", "none", nil, "self", "passive"),
-	def("A083", 83, 2, "rulebreak", "색맹", "색이 달라도 연속 숫자 3~13장을 한 조합으로 낼 수 있습니다. (예: 빨강3-주황4-파랑5-검정6 · 턴당 1개)", "meld_rule", "특수 조합 (턴 1개)", "rule:A083", "turn", 1, "self", "passive"),
-	def("A084", 84, 2, "rulebreak", "평행세계", "같은 색에서 숫자가 2씩 뛰는 3장 이상 조합을 허용합니다. (예: 빨강 1-3-5 또는 4-6-8-10 · 상시)", "meld_rule", "특수 조합 (상시)", "rule:A084", "none", nil, "self", "passive"),
-	def("A085", 85, 2, "rulebreak", "쌍둥이 세계", "서로 다른 숫자의 2장짜리 페어 2쌍을 한 조합(4장)으로 묶을 수 있습니다. (예: 빨7-파7 + 검9-주9 · 판 2회)", "meld_rule", "특수 조합 (판 2회)", "rule:A085", "round", 2, "self", "passive"),
-	def("A086", 86, 2, "rulebreak", "거울 세계", "조커 없이 같은 색 실제 타일 3장으로 a-b-a(차이 1) 대칭 조합을 허용합니다. (예: 빨강 5-6-5 · 상시)", "meld_rule", "특수 조합 (상시)", "rule:A086", "none", nil, "self", "passive"),
+	def("A083", 83, 4, "rulebreak", "색맹", "색이 달라도 연속 숫자 3~13장을 한 조합으로 낼 수 있습니다. (예: 빨강3-주황4-파랑5-검정6 · 초월 · 턴당 1개)", "meld_rule", "특수 조합 (턴 1개)", "rule:A083", "turn", 1, "self", "passive"),
+	def("A084", 84, 4, "rulebreak", "평행세계", "같은 색에서 숫자가 2씩 뛰는 3장 이상 조합을 허용합니다. (예: 빨강 1-3-5 또는 4-6-8-10 · 초월 · 상시)", "meld_rule", "특수 조합 (상시)", "rule:A084", "none", nil, "self", "passive"),
+	def("A085", 85, 3, "rulebreak", "쌍둥이 세계", "서로 다른 숫자의 2장짜리 페어 2쌍을 한 조합(4장)으로 묶을 수 있습니다. (예: 빨7-파7 + 검9-주9 · 판 2회)", "meld_rule", "특수 조합 (판 2회)", "rule:A085", "round", 2, "self", "passive"),
+	def("A086", 86, 3, "rulebreak", "거울 세계", "조커 없이 같은 색 실제 타일 3장으로 a-b-a(차이 1) 대칭 조합을 허용합니다. (예: 빨강 5-6-5 · 상시)", "meld_rule", "특수 조합 (상시)", "rule:A086", "none", nil, "self", "passive"),
 	def("A087", 87, 3, "rulebreak", "연결 고리", "같은 색의 연속 2장 묶음 두 개를 한 조합(4장)으로 낼 수 있습니다. 두 묶음 사이 간격은 2 이상. (예: 빨강 1-2 + 5-6 · 판 1회)", "meld_rule", "특수 조합 (판 1회)", "rule:A087", "round", 1, "self", "passive"),
-	def("A088", 88, 3, "rulebreak", "색상의 지배자", "같은 숫자 3~4장 조합에서 딱 한 가지 색이 2장 중복되어도 허용합니다. (예: 빨7-빨7-파7 · 상시)", "meld_rule", "특수 조합 (상시)", "rule:A088", "none", nil, "self", "passive"),
-	def("A089", 89, 3, "rulebreak", "무한 순환", "같은 색으로 13 다음 1로 계속 이어지는 3~13장 순환 연속 조합을 허용합니다. (예: 빨강 11-12-13-1-2 · 상시)", "meld_rule", "특수 조합 (상시)", "rule:A089", "none", nil, "self", "passive"),
+	def("A088", 88, 4, "rulebreak", "색상의 지배자", "같은 숫자 3~4장 조합에서 딱 한 가지 색이 2장 중복되어도 허용합니다. (예: 빨7-빨7-파7 · 초월 · 상시)", "meld_rule", "특수 조합 (상시)", "rule:A088", "none", nil, "self", "passive"),
+	def("A089", 89, 4, "rulebreak", "무한 순환", "같은 색으로 13 다음 1로 계속 이어지는 3~13장 순환 연속 조합을 허용합니다. (예: 빨강 11-12-13-1-2 · 초월 · 상시)", "meld_rule", "특수 조합 (상시)", "rule:A089", "none", nil, "self", "passive"),
 	def("A090", 90, 4, "rulebreak", "절대 규칙", "같은 색으로 숫자 a, a+1, a+3, a+4(가운데 하나 건너뜀) 4장을 한 조합으로 냅니다. (예: 빨강 1-2-4-5 · 판 1회)", "meld_rule", "특수 조합 (판 1회)", "rule:A090", "round", 1, "self", "passive"),
 
 	-- 조합·콤보 (A091-A100)
@@ -214,6 +233,20 @@ local items = {
 	def("A098", 98, 3, "combo", "테이블의 지배자", "테이블 기존 타일 6장 이상의 묶음을 바꾸면서 내 타일 3장 이상을 내면 손패 1장이 조커로 변합니다. (판 2회)", "on_commit", "기존 6장+ 재조합", "jokerize:1", "round", 2, "self", "passive"),
 	def("A099", 99, 3, "combo", "콤보 마스터", "한 턴에 새 일반 조합을 3개 이상 만들면 모든 상대에게 타일 2장씩 먹입니다. (판당 1회)", "on_commit", "신규 일반 조합 3개+", "attack_all:2", "round", 1, "all_opponents", "passive"),
 	def("A100", 100, 4, "combo", "핵폭탄", "기본 턴에 내 타일을 8장 이상 한 번에 내려놓으면 모든 상대에게 타일 6장씩 먹입니다. (초월 · 판당 1회)", "on_commit", "내 타일 8장+ 제출", "attack_all:6", "round", 1, "all_opponents", "passive"),
+
+	-- 신규 확장 (A101-A112)
+	def("A101", 101, 2, "luck", "삼지선다", "기본 턴에 패를 먹을 때 무작위 1장 대신 더미에서 3장을 먼저 보고 원하는 1장을 골라 가져옵니다. (상시)", "on_draw", "타일 뽑기 시 (상시)", "scry_draw:3", "none", nil, "self", "passive"),
+	def("A102", 102, 2, "alchemy", "타일 교체 탐색", "일반 손패 1장을 고른 뒤 더미에서 3장을 먼저 보고 원하는 1장과 맞바꿉니다. (판 2회 · 내 턴 아니어도 가능)", "base_turn_start", "수동 버튼 (판 2회)", "scry_swap:3", "round", 2, "self", "manual_scry_swap"),
+	def("A103", 103, 3, "luck", "색상 탐색기", "원하는 색을 고르면 더미에서 그 색 타일 3장을 보여주고, 원하는 1장을 골라 일반 손패 1장과 교체합니다. (판 2회)", "base_turn_start", "수동 버튼 (판 2회)", "scry_color:3", "round", 2, "self", "manual_scry_color"),
+	def("A104", 104, 3, "joker", "예언자의 조커", "더미에서 패를 보고 고를 때(삼지선다·탐색·전술 탐색) 25% 확률로 선택지 1장이 조커로 변해 등장합니다. (판 2회)", "on_scry", "패 탐색 선택 시", "scry_joker:25", "round", 2, "self", "passive"),
+	def("A105", 105, 1, "economy", "전술 보급상", "매 판 시작 시 3G를 받고, 판 중 골드 전술 행동(탐색·변환·방어막 등) 비용이 1G 할인됩니다. (최소 1G)", "on_round_start", "판 시작 / 골드 전술", "round_gold:3/gold_discount:1", "none", nil, "self", "passive"),
+	def("A106", 106, 2, "economy", "단골 손님", "상점에서 증강이나 아이템을 유료 구매할 때마다 1G 캐시백을 받고, 매 상점 무료 리롤이 +1회 추가됩니다.", "shop", "상점 구매·진입 시", "cashback:1/free_reroll:1", "none", nil, "self", "passive"),
+	def("A107", 107, 2, "attack", "소매치기", "상대에게 타일 공격이 실제로 1장 이상 들어가면 상대 골드 2G를 훔쳐옵니다. (턴당 1회)", "on_attack_hit", "공격 성공 시", "steal_gold:2", "turn", 1, "target", "passive"),
+	def("A108", 108, 3, "attack", "혼돈의 바람", "지정한 상대의 일반 손패 2장을 강제로 더미의 무작위 새 타일 2장과 뒤섞어 바꿉니다. (판 1회 · 내 턴 아니어도 가능)", "base_turn_start", "수동 버튼 (판 1회)", "scramble_hand:2", "round", 1, "target", "manual_target"),
+	def("A109", 109, 3, "alchemy", "숫자 미러", "내 일반 손패 1장의 숫자를 14에서 뺀 값으로 뒤집습니다. (예: 1↔13, 2↔12, 6↔8 · 색 유지 · 판 2회)", "base_turn_start", "수동 버튼 (판 2회)", "mirror_num:1", "round", 2, "self", "manual_mirror"),
+	def("A110", 110, 2, "defense", "황금 갑옷", "타일 공격을 방어·반사할 때마다 3G(판당 최대 6G)를 얻고, 보유 골드 10G 이상이면 받는 공격이 1장 줄어듭니다.", "on_defense", "방어·반사 / 10G+ 피격", "gold_armor:3", "none", nil, "self", "passive"),
+	def("A111", 111, 4, "rulebreak", "2장 콤보", "조커 없이 같은 색 연속 2장(예: 빨5-6) 또는 같은 숫자 다른 색 2장(예: 빨7-파7)을 특수 조합으로 낼 수 있습니다. (초월 · 턴 1개)", "meld_rule", "특수 조합 (턴 1개)", "rule:A111", "turn", 1, "self", "passive"),
+	def("A112", 112, 4, "luck", "운명의 서고", "일반 손패 1장을 고르고 더미에서 5장을 먼저 보고 원하는 1장과 맞바꾼 뒤, 자유 변환권 1장을 즉시 얻습니다. (초월 · 판 1회)", "base_turn_start", "수동 버튼 (판 1회)", "scry_swap:5/free_convert:1", "round", 1, "self", "manual_scry_swap"),
 }
 
 local byId = {}

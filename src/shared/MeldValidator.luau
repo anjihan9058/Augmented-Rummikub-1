@@ -16,13 +16,14 @@ local SPECIAL_QUOTA = {
 	A085 = { scope = "round", max = 2 },
 	A087 = { scope = "round", max = 1 },
 	A090 = { scope = "round", max = 1 },
+	A111 = { scope = "turn", max = 1 },
 	C030 = { scope = "turn", max = 1 },
 }
 MeldValidator.SPECIAL_QUOTA = SPECIAL_QUOTA
 
 local SPECIAL_ORDER = {
 	"A081", "A082", "A083", "A084", "A085", "A086",
-	"A087", "A088", "A089", "A090", "A018", "C030",
+	"A087", "A088", "A089", "A090", "A018", "A111", "C030",
 }
 MeldValidator.SPECIAL_ORDER = SPECIAL_ORDER
 
@@ -539,6 +540,18 @@ function MeldValidator.checkSpecial(ruleId, ids, jokers, tiles)
 			end
 		end
 		return nil, "절대 규칙은 같은 색 a, a+1, a+3, a+4여야 해요."
+	elseif ruleId == "A111" then
+		if #eff == 2 and #jokerIds == 0 and realCount == 2 then
+			local a, b = eff[1], eff[2]
+			if a.c == b.c and math.abs(a.n - b.n) == 1 then
+				local order = if a.n < b.n then { a.id, b.id } else { b.id, a.id }
+				return { kind = "special", orderedIds = order, jokers = nil, hasJoker = false, len = 2, ruleId = "A111" }
+			elseif a.n == b.n and a.c ~= b.c then
+				local order = if a.c < b.c then { a.id, b.id } else { b.id, a.id }
+				return { kind = "special", orderedIds = order, jokers = nil, hasJoker = false, len = 2, ruleId = "A111" }
+			end
+		end
+		return nil, "2장 콤보는 조커 없이 같은 색 연속 2장 또는 같은 숫자 다른 색 2장이어야 해요."
 	elseif ruleId == "C030" then
 		local ok, order = isCyclicStep2AnyColor(eff, 3, 5)
 		if ok then

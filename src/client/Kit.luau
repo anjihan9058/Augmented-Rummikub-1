@@ -303,7 +303,7 @@ function K.cardFrame(v, w, h, tier, animateFX)
 		}), 75)
 		K.stroke(v, accent, 2.2, 0.04)
 		K.trim(v, w, h, accent)
-		K.jewel(v, w * 0.5, 0, 14, hex("FF9444"))
+		K.jewel(v, w * 0.5, 0, 14, hex("FF9444")).ZIndex = 2
 	elseif tier == 3 then
 		K.gradSeq(v, ColorSequence.new({
 			ColorSequenceKeypoint.new(0, hex("6A34A8")),
@@ -320,7 +320,7 @@ function K.cardFrame(v, w, h, tier, animateFX)
 		bg.Rotation = 35
 		bg.Parent = border
 		K.trim(v, w, h, hex("B4F0FF"))
-		K.jewel(v, w * 0.5, 0, 16, hex("80ECFF"))
+		K.jewel(v, w * 0.5, 0, 16, hex("80ECFF")).ZIndex = 2
 		if animateFX then
 			K.twinkle(v, 22, 22, 12, hex("80ECFF"))
 			K.twinkle(v, w - 22, 22, 12, hex("FF9FF3"))
@@ -342,7 +342,7 @@ function K.cardFrame(v, w, h, tier, animateFX)
 		bg.Parent = border
 		local inset = box(v, 6, 6, w - 12, h - 12, nil, 15)
 		K.stroke(inset, hex("FFE184"), 1.5, 0.25)
-		K.jewel(v, w * 0.5, 0, 19, hex("FF4F6F"))
+		K.jewel(v, w * 0.5, 0, 19, hex("FF4F6F")).ZIndex = 2
 		for _, dx in ipairs({ 14, w - 14 }) do
 			K.diamond(v, dx, 14, 8, hex("FFE184"))
 			K.diamond(v, dx, h - 14, 8, hex("FFE184"))
@@ -353,11 +353,11 @@ function K.cardFrame(v, w, h, tier, animateFX)
 		end
 	end
 
-	-- Diagonal specular light sheen sweep on P/X cards
+	-- Diagonal specular light sheen sweep on P/X cards (kept at ZIndex 1 behind foreground content)
 	if animateFX and tier and tier >= 3 then
 		local sheen = box(v, 0, 0, w, h, c.white, 19)
 		sheen.Active = false
-		sheen.ZIndex = 2
+		sheen.ZIndex = 1
 		sheen.ClipsDescendants = true
 		sheen.BackgroundTransparency = 0.88
 		local g = Instance.new("UIGradient")

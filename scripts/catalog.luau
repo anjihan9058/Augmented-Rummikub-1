@@ -3,9 +3,9 @@ local P = print
 
 P("# RUMMY CHAOS v3.0 증강체와 콜라보\n")
 P("> 본 문서는 `scripts/catalog.luau`로 `src/shared/AugmentRegistry.luau` 및 `src/shared/CollabRegistry.luau`에서 자동 생성된다.\n")
-P(string.format("- 증강체: **%d종** (`A001`–`A100`)\n- 콜라보: **%d종** (`C001`–`C040`)\n- 승점: 오직 판 1위(+1점)로만 획득, 선착순 %d승 (테스트 모드 %d승)\n- 이자·연승·승점 조작·타일 삭제 승리 능력 없음\n", #C.items, #C.combos, C.target, C.testTarget))
+P(string.format("- 증강체: **%d종** (`A001`–`A%03d`)\n- 콜라보: **%d종** (`C001`–`C%03d`)\n- 승점: 오직 판 1위(+1점)로만 획득, 선착순 %d승 (테스트 모드 %d승)\n- 이자·연승·승점 조작·타일 삭제 승리 능력 없음\n", #C.items, #C.items, #C.combos, #C.combos, C.target, C.testTarget))
 
-P("\n## 증강체 100종\n")
+P(string.format("\n## 증강체 %d종\n", #C.items))
 for _, cat in ipairs(C.categoryOrder) do
 	P(string.format("\n### %s\n", C.categories[cat]))
 	P("| ID | 등급 | 이름 | 발동 | 유형 | 제한 | 효과 |")
@@ -29,7 +29,7 @@ for _, cat in ipairs(C.categoryOrder) do
 	end
 end
 
-P("\n## 콜라보 40종\n")
+P(string.format("\n## 콜라보 %d종\n", #C.combos))
 for tier = 1, 3 do
 	P(string.format("\n### %s 콜라보\n", C.comboTierNames[tier]))
 	P("| ID | 이름 | 필요 증강체 | 대체 대상 | 효과 |")

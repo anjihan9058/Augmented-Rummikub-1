@@ -13,7 +13,9 @@
         "ChaosUI": {
           "$path": "src/client/Game.client.luau",
           "Kit": { "$path": "src/client/Kit.luau" },
-          "Layout": { "$path": "src/client/Layout.luau" }
+          "Layout": { "$path": "src/client/Layout.luau" },
+          "Audio": { "$path": "src/client/Audio.luau" },
+          "Vfx": { "$path": "src/client/Vfx.luau" }
         }
       }
     }

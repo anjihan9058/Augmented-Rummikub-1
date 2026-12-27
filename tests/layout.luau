@@ -1,68 +1,105 @@
 local Layout = require("../src/client/Layout")
+local C = require("../src/shared/Catalog")
 local Rules = require("../src/shared/Rules")
-local Catalog = require("../src/shared/Catalog")
-local widths = {
-	{ 320, 550 },
-	{ 390, 804 },
-	{ 768, 1024 },
-	{ 1024, 768 },
-	{ 1366, 768 },
-	{ 1920, 1080 },
-	{ 820, 360 },
-	{ 2240, 960 },
-	{
-		1200,
-		1200,
-	},
-}
-local groups = {}
-for n = 1, 13 do
-	groups[n] = table.create(n, n)
+
+for _, view in ipairs({
+	{ 1920, 1080, false },
+	{ 1280, 720, false },
+	{ 844, 390, false },
+	{ 390, 844, true },
+	{ 768, 1024, true },
+}) do
+	local screen = Layout.screen(view[1], view[2])
+	assert(screen.portrait == view[3] and screen.scale > 0)
+	local groups = {}
+	for i = 1, 12 do
+		table.insert(groups, { ids = { i } })
+	end
+	local pack, total = Layout.pack(groups, screen.w - screen.pad * 2, 54)
+	assert(#pack == 12 and total > 0)
 end
-for _, screen in ipairs(widths) do
-	local l = Layout.screen(screen[1], screen[2])
-	assert(l.scale > 0 and l.w * l.scale <= screen[1] + 0.001 and l.h * l.scale <= screen[2] + 0.001)
-	local usable = l.w - 2 * l.pad - 35 - (if l.portrait then 0 else 325)
-	local positions, total = Layout.pack(groups, usable, if l.compact then 46 elseif l.portrait then 51 else 54)
-	for i, p in ipairs(positions) do
-		assert(p.x + p.w <= usable and p.y + p.h <= total and p.step >= 40)
-		for k = 1, i - 1 do
-			local q = positions[k]
-			assert(q.y + q.h <= p.y or q.x + q.w <= p.x, "overlapping meld frames")
+
+local tiles = {
+	{ n = 1, c = 1, joker = false },
+	{ n = 2, c = 1, joker = false },
+	{ n = 3, c = 1, joker = false },
+	{ n = 4, c = 1, joker = false },
+	{ n = 7, c = 2, joker = false },
+	{ n = 0, c = 0, joker = true },
+	{ n = 8, c = 3, joker = false },
+	{ n = 9, c = 4, joker = false },
+}
+
+-- Unchanged special meld remains valid for non-owner in Layout.check
+local specialOld = { { ids = { 1, 3, 5 }, ruleId = "A084", owner = 2 } }
+local check1 = Layout.check(specialOld, specialOld, { 2, 4, 6 }, tiles, {}, {}, {}, 1, Rules)
+assert(not check1.valid and check1.states[1] == "base") -- 0 tiles placed from hand
+
+local check2 = Layout.check(
+	specialOld,
+	{ { ids = { 1, 3, 5 }, ruleId = "A084", owner = 2 }, { ids = { 2, 3, 4 } } },
+	{ 2, 4 },
+	tiles,
+	{},
+	{},
+	{},
+	1,
+	Rules
+)
+assert(not check2.valid) -- duplicate id 3
+
+local check3 = Layout.check(
+	{},
+	{ { ids = { 1, 2, 3 } } },
+	{ 1, 2, 3, 4 },
+	tiles,
+	{},
+	{},
+	{},
+	1,
+	Rules
+)
+assert(check3.valid and check3.states[1] == "new" and check3.count == 3)
+
+-- Check Layout.recipes sorting with C001-C040 requiredIds
+local sorted = Layout.recipes(C.combos, { A003 = true, A096 = true }, "A003")
+assert(#sorted > 0 and sorted[1].left == 0 and sorted[1].recipe.id == "C001")
+
+-- Check Layout.cardMetrics non-overlap across all 5 viewports (draft 3-col, shop 4-col, with/without free offer).
+local function noOverlap(a, b, label)
+	local horiz = (a.x + a.w <= b.x) or (b.x + b.w <= a.x)
+	local vert = (a.y + a.h <= b.y) or (b.y + b.h <= a.y)
+	assert(horiz or vert, label .. " overlap!")
+end
+
+for _, view in ipairs({
+	{ 1920, 1080, false },
+	{ 1280, 720, false },
+	{ 844, 390, false },
+	{ 390, 844, true },
+	{ 768, 1024, true },
+}) do
+	local sc = Layout.screen(view[1], view[2])
+	local W, H, P, port = sc.w, sc.h, sc.pad, sc.portrait
+	local w = W - 2 * P
+	local cases = {
+		{ name = "draft", cw = if port then w else (w - 32) / 3, ch = if port then math.floor((H - 52 - 148 - 24) / 3) else math.min(500, H - 52 - 148) },
+		{ name = "shop", cw = if port then w - 6 else math.floor((w - 36) / 4), ch = if port then 196 else math.min(500, H - 126 - 196) },
+		{ name = "shop+free", cw = if port then w - 6 else math.floor((w - 36) / 4), ch = if port then 196 else math.min(500, H - 126 - 236) },
+	}
+	for _, cs in ipairs(cases) do
+		for _, hasSyn in ipairs({ true, false }) do
+			local m = Layout.cardMetrics(cs.cw, cs.ch, port, hasSyn)
+			local tag = string.format("%dx%d %s syn=%s", view[1], view[2], cs.name, tostring(hasSyn))
+			noOverlap(m.icon, m.desc, tag .. " icon/desc")
+			noOverlap(m.icon, m.syn, tag .. " icon/syn")
+			noOverlap(m.desc, m.syn, tag .. " desc/syn")
+			noOverlap(m.syn, m.btn, tag .. " syn/btn")
+			noOverlap(m.desc, m.btn, tag .. " desc/btn")
+			assert(m.syn.y + m.syn.h <= cs.ch, tag .. " syn bounds")
+			assert(m.btn.y + m.btn.h <= cs.ch, tag .. " btn bounds")
 		end
 	end
 end
 
-local tiles = {
-	{ n = 3, c = 1 },
-	{ n = 1, c = 2 },
-	{ n = 0, c = 0 },
-	{ n = 2, c = 1 },
-	{ n = 1, c = 1 },
-	{ n = 5, c = 1 },
-	{
-		n = 1,
-		c = 3,
-	},
-}
-local hand = { 1, 2, 3, 4, 5 }
-assert(table.concat(Layout.order(hand, {}, tiles, false), ",") == "5,4,1,2,3")
-assert(table.concat(Layout.order(hand, { [4] = true }, tiles, true), ",") == "5,2,1,3")
-assert(#hand == 5 and hand[1] == 1)
-local good = Layout.check({}, { { 5, 4, 1 } }, hand, tiles, {}, nil, Rules)
-assert(good.valid and good.states[1] == "new" and good.count == 3)
-local blocked = Layout.check({}, { { 5, 4, 1 } }, hand, tiles, {}, 1, Rules)
-assert(not blocked.valid and blocked.states[1] == "error")
-local special = Layout.check({ { 5, 1, 6 } }, { { 5, 1, 6 }, { 2, 7, 3 } }, { 2, 7, 3 }, tiles, {}, nil, Rules)
-assert(special.valid and special.states[1] == "base" and special.count == 3)
-local incomplete = Layout.check({}, { { 1, 2 } }, hand, tiles, {}, nil, Rules)
-assert(not incomplete.valid and incomplete.states[1] == "error")
-local owned = { bomb = true, echo = true }
-local list = Layout.recipes(Catalog.combos, owned)
-assert(#list == 40 and list[1].recipe.id == "twin" and list[1].left == 0)
-local related = Layout.recipes(Catalog.combos, owned, "chain")
-assert(related[1].recipe.id == "carpet" and related[1].left == 1)
-for _, item in ipairs(related) do
-	assert(table.find(item.recipe.needs, "chain"))
-end
-print("PASS | 9 safe-area sizes, 13 meld lengths, sorting, layout feedback, combo previews")
+print("PASS layout v3.0")

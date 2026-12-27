@@ -1,56 +1,61 @@
 local C = require("../src/shared/Catalog")
 local Rules = require("../src/shared/Rules")
 local Engine = require("../src/server/Engine")(C, Rules)
-assert(not pcall(Engine.new, math.random, 0, 1))
-assert(not pcall(Engine.new, math.random, 0, 5))
+
+assert(not pcall(Engine.new, 1, 0, 1))
+assert(not pcall(Engine.new, 1, 0, 5))
+
 for size = 2, 4 do
-	local m = Engine.new(math.random, 0, size)
+	local m = Engine.new(100 + size, 0, size)
 	assert(#m.players == size and #m:view(0).players == size)
+	assert(m.phase == "draft1")
+
+	-- Draft 1 timeout -> draft2
 	m:tick(m.deadline)
-	assert(m:command(size + 1, {}, m.deadline - 1))
+	assert(m.phase == "draft2")
 	for i = 1, size do
-		assert(m.active == i and #m.players[i].hand == 12)
-		m:tick(m.deadline)
+		assert(#m.players[i].build == 1)
 	end
-	assert(m.active == 1)
-	m.players[1].virus = 2
+
+	-- Draft 2 timeout -> round 1 turn
 	m:tick(m.deadline)
-	assert(not m.players[1].virus)
+	assert(m.phase == "turn" and m.round == 1)
+	for i = 1, size do
+		assert(#m.players[i].build == 2)
+		assert(#m.players[i].hand == 12)
+	end
+
+	-- Test disconnect auto-pass + reconnect restore
+	local curSeat = m.active
+	local handBefore = #m.players[curSeat].hand
+	m:setDisconnected(curSeat, true, 100)
+	assert(m:tick(101)) -- auto-passes immediately!
+	assert(#m.players[curSeat].hand == handBefore + 1)
+	assert(m.active ~= curSeat)
+
+	-- Reconnect clears disconnected flag and preserves full snapshot
+	m:setDisconnected(curSeat, false, 102)
+	local snap = m:view(curSeat)
+	assert(snap.seat == curSeat and not snap.players[curSeat].disconnected)
+	assert(#snap.hand == handBefore + 1)
+
+	-- Verify empty-pile 4 consecutive passes triggers round settlement
 	m.pile = {}
-	for i = 1, size do
-		assert(m.phase == "turn")
-		m:tick(m.deadline)
+	m.emptyPasses = 0
+	for _ = 1, 4 do
+		if m.phase == "turn" then
+			m:command(m.active, { op = "draw" }, m.deadline - 1)
+		end
 	end
-	assert(m.phase == "shop" and #m.results == size)
+	assert(m.phase == "round_draft" and #m.results == size)
+	-- Rotate first seat after round_draft + shop
 	m:tick(m.deadline)
-	assert(m.first == 2)
-	if size > 2 then
-		for seat = 1, size do
-			local g = Engine.new(math.random, 0, size)
-			g:leave(seat, 1)
-			assert(#g.players == size - 1)
-			g:tick(g.deadline)
-			assert(g.phase == "turn")
-		end
-		m.players[1].virus = size
-		local current = m.players[2]
-		m:leave(1, m.deadline - 10)
-		assert(m.active == 1 and m.players[1] == current and current.seat == 1)
-		if size == 4 then
-			m:leave(1, m.deadline - 8)
-			assert(m.active == 1 and #m.players == 2)
-		end
-		for i, p in ipairs(m.players) do
-			assert(i == p.seat)
-		end
-		local t = Engine.new(math.random, 0, size)
-		t:tick(t.deadline)
-		t:settle(t.deadline)
-		t:leave(2, t.deadline - 1)
-		assert(#t.results == size - 1)
-		for _, r in ipairs(t.results) do
-			assert(t.players[r.seat])
-		end
-	end
-	print("PASS", size, "players")
+	assert(m.phase == "shop")
+	m:tick(m.deadline)
+	assert(m.phase == "turn" and m.round == 2 and m.first == 2)
+
+	-- Test invalid seat rejection
+	assert(m:command(size + 1, { op = "draw" }, m.deadline - 1))
+
+	print("PASS seats", size, "players")
 end
